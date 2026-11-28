@@ -31,6 +31,12 @@
    "debug_isos": []
   },
   {
+   "folder": "a7rv-uncompressed",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "dcs645m",
    "has_patches": true,
    "has_png": false,

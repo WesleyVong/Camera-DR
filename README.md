@@ -43,7 +43,11 @@ Options:
 | `--coc-divisor` | `1442` | Circle of confusion = sensor diagonal / this (Claff: 0.030 mm on full frame) |
 | `--no-debug` | off | Skip the patch-overlay images |
 
-The script exits with code 1 if any camera fails, for example on an ISO mismatch or when the chart isn't found.
+Errors don't stop the run. An ISO that fails (for example, the chart isn't found) is
+reported and left out of that camera's outputs; the other ISOs are still analysed. A
+camera that fails as a whole (an ISO mismatch, no ISO analysable, or a folder holding only
+TIFFs, which are processed images and not raw data) is reported and skipped. All errors
+are listed again at the end, and the script then exits with code 1.
 
 ### CSV columns
 
@@ -221,25 +225,15 @@ includes a ready-to-fill table listing that folder's files. Format:
    refined from the image. Patch boxes are taken directly in raw coordinates; the image is
    never resampled.
 3. **Patch statistics.** Measured per CFA colour on the un-demosaiced raw data, black level
-   subtracted. Foveon sensors (Sigma `.X3F`) have no CFA: every pixel has three stacked
-   photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`, in
-   LibRaw's order) at the true per-layer resolution. A fitted plane is removed from each
-   patch (vignetting, screen falloff) and hot pixels are clipped. Patches with any pixel at
-   the clipping point are dropped.
-   * **Black level.** Taken from the file (LibRaw), except where the sensor's masked border
-     looks like genuine optical black: dark, uniform and noisy. Then it is measured there,
-     per frame and per colour. Borders holding image data or padding are ignored.
-4. **Saturation.** Found from the brightest frame of each ISO, in DN above black:
-   * a clipping plateau: a raw value far more common than most, with almost nothing above
-     it (most cameras). Histogram spikes further down are not taken for clipping;
-   * otherwise soft clipping, where clipped pixels spread over a range of values. It is
-     found by comparing with the next-brightest frame: unclipped areas scale with the
-     exposure ratio, clipped ones don't;
-   * otherwise the metadata white level. If other ISOs of the same camera clip more than 5%
-     below it, that white level is wrong, and their measured clip point is used instead,
-     with a warning.
-
-   With several colours, the lowest clip point is used.
+   (from the file, via LibRaw) subtracted. A fitted plane is removed from each patch
+   (vignetting, screen falloff) and hot pixels are clipped. Patches with any pixel at the
+   clipping point are dropped. Formats that need special handling go through a sensor-format
+   module instead (see below).
+4. **Saturation.** Found from the brightest frame of each ISO, in DN above black: a
+   clipping plateau (a raw value far more common than most, with almost nothing above it;
+   histogram spikes further down are not taken for clipping), otherwise the metadata white
+   level. A sensor-format module can supply its own level; the plateau still wins if the
+   data clip lower. With several colours, the lowest clip point is used.
 5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colours pooled.
    All photosites share one gain, and the pink chart puts R/B and G at different levels,
    which widens the coverage. Per-channel gains are also fitted, with a warning if they
@@ -259,13 +253,26 @@ includes a ready-to-fill table listing that folder's files. Format:
      Read noise and gain are refitted from these differences and compared with the main fit.
      A warning appears above 10%.
 
+## Sensor-format modules (`sensor_formats\`)
+
+Most RAW formats are read through LibRaw. A format whose LibRaw data is incomplete or wrong
+gets a module in `sensor_formats\`, listed by extension in `HANDLERS` in
+`sensor_formats\__init__.py`. The module is imported only when a file with that extension
+is found. It provides `load_raw(meta)` (raw data, colour layout and black level of one
+frame) and optionally `saturation(metas, brightest_frame)`; see the docstring in
+`__init__.py`. To support another unusual format, add a module and its extensions there.
+
+| Module | Formats | What it does |
+|---|---|---|
+| `x3f.py` | Sigma `.X3F` (Foveon) | Each pixel has three stacked photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`) at the true per-layer resolution. LibRaw's black and white levels for these files are fixed per-model guesses, but the black offset changes from shot to shot. The module decodes the file's CAMF calibration block (a port of the [Kalpanika x3f tools](https://github.com/Kalpanika/x3f)) and, like Sigma's converter, measures the black level in every frame on the dark-shielded areas the camera declares (the mean of each area, then the median over the areas, so one deviating area can't shift it). The clipping level comes from the same block (`SaturationLevel`, `RawSaturationLevel` or `ImageDepth`, depending on the model). Foveon data clip softly (clipped pixels spread over a range of values), so the brightest frame is also compared with the next one; where the data stop scaling with exposure below the declared level, that lower level is used. |
+
 ## Notes / limitations
 
 * A monitor covers only about 10 stops in one frame. The bracket extends the measured
   range, and EDR/PDR come from the fitted model. If the darkest patches never reach the
   read-noise floor, the read noise is marked `*` (extrapolated) in the table.
-* The sensor's masked border (optical black) is only used for the black level, and only
-  where it looks genuine (step 3). Read noise always comes from the chart's darkest patches.
+* Read noise always comes from the chart's darkest patches, never from the sensor's masked
+  border.
 * Cameras that clip at black (some Nikons): patches with many pixels at the floor are
   excluded automatically.
 * Raw files with heavy in-camera noise reduction at high ISO will report optimistic numbers.

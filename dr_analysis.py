@@ -48,6 +48,10 @@ import rawpy  # noqa: E402
 from scipy.ndimage import gaussian_filter1d, map_coordinates  # noqa: E402
 from scipy.optimize import least_squares  # noqa: E402
 
+from sensor_formats import handler_for  # noqa: E402
+from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E402
+                                 apply_flip)
+
 # --------------------------------------------------------------------------- constants
 
 # Every RAW file extension LibRaw (and so rawpy) can decode. LibRaw identifies the format
@@ -59,6 +63,8 @@ RAW_EXTENSIONS = {
     ".nef", ".nrw", ".obm", ".orf", ".ori", ".pef", ".ptx", ".pxn", ".qtk", ".raf",
     ".raw", ".rdc", ".rw2", ".rwl", ".rwz", ".sr2", ".srf", ".srw", ".sti", ".x3f",
 }
+# Camera output that is not raw sensor data: such folders are reported and skipped
+PROCESSED_EXTENSIONS = {".tif", ".tiff"}
 EXPOSURE_SHEET = "exposure.md"   # per-folder exposure table for files without metadata
 
 GRID_COLS = 11          # DR_Grid.jpg layout
@@ -75,10 +81,6 @@ SEQ_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
 SERIES_1, SERIES_2 = "#2a78d6", "#eb6834"
 INK, INK_2, MUTED, GRID_C, AXIS_C, SURFACE = (
     "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb")
-
-
-class AnalysisError(RuntimeError):
-    """Raised for any condition that should stop the analysis with a clear message."""
 
 
 # --------------------------------------------------------------------------- metadata
@@ -306,6 +308,12 @@ def discover(camera_dir: Path) -> dict[int, list[FrameMeta]]:
     """Return {iso: [frames]} after checking each frame's ISO against its folder name."""
     files = sorted(p for p in camera_dir.rglob("*") if p.suffix.lower() in RAW_EXTENSIONS)
     if not files:
+        tifs = [p for p in camera_dir.rglob("*") if p.suffix.lower() in PROCESSED_EXTENSIONS]
+        if tifs:
+            raise AnalysisError(
+                f"{camera_dir} holds only TIFF images ({len(tifs)} files), no RAW files. A "
+                "camera's TIFFs are processed images (demosaiced, usually 8-bit, black "
+                "clipped), not raw sensor data, so dynamic range can't be measured from them.")
         raise AnalysisError(f"No RAW files found under {camera_dir}")
     groups: dict[int, list[FrameMeta]] = {}
     mismatches = []
@@ -328,141 +336,41 @@ def discover(camera_dir: Path) -> dict[int, list[FrameMeta]]:
 
 # --------------------------------------------------------------------------- raw data
 
-@dataclass
-class RawFrame:
-    meta: FrameMeta
-    raw: np.ndarray                 # visible raw data (uint16): H x W, or H x W x layers
-    pattern: np.ndarray             # n x n CFA pattern of colour indices (1 x 1 if no CFA)
-    colors: list[str]               # name per colour index ('R', 'G', 'B', 'G2', 'layer1'...)
-    black: np.ndarray               # black level per colour index
-    white: int                      # metadata white level
-    sensor_px: tuple[int, int]      # (width, height) of the active image in pixels
-    flip: int = 0                   # LibRaw orientation code applied on load (0 = none)
-    libraw_black: np.ndarray | None = None   # LibRaw's value, set when `black` was measured
-                                             # on the masked border and differs from it
-
-    @property
-    def layered(self) -> bool:
-        """Stacked-photodiode sensor (Sigma Foveon): raw is H x W x layers, no CFA."""
-        return self.raw.ndim == 3
-
-    @property
-    def n(self) -> int:
-        return self.pattern.shape[0]
-
-    def planes(self):
-        """Every single-colour plane as (key, colour index, row offset, col offset, step,
-        plane): one per CFA position for a mosaic, one per layer for a Foveon sensor.
-        A plane pixel (y, x) sits at full-resolution (offset + step * index)."""
-        if self.layered:
-            for c in range(self.raw.shape[2]):
-                yield (c,), c, 0, 0, 1, self.raw[:, :, c]
-        else:
-            n = self.n
-            for i in range(n):
-                for j in range(n):
-                    yield (i, j), int(self.pattern[i, j]), i, j, n, self.raw[i::n, j::n]
-
-
-def apply_flip(a: np.ndarray, flip: int) -> np.ndarray:
-    """Rotate/mirror an array into display orientation using LibRaw's `flip` code
-    (bit 0: mirror columns, bit 1: mirror rows, bit 2: swap axes; 3 = 180 deg,
-    5 = 90 deg CCW, 6 = 90 deg CW), exactly as LibRaw does when it renders an image."""
-    if flip & 2:
-        a = a[::-1, :]
-    if flip & 1:
-        a = a[:, ::-1]
-    if flip & 4:
-        a = a.swapaxes(0, 1)            # rows <-> columns; keeps a trailing layer axis
-    return a
-
-
-def _optical_black(r, ncol: int, layered: bool) -> np.ndarray | None:
-    """Black level per colour index from the sensor's masked border (optical black), or None.
-
-    Many cameras fill the border with image data, padding or zeros, so a border region is
-    only used if it looks like optical black: no brighter than the darkest image pixels,
-    uniform but noisy, and not below LibRaw's black level."""
-    s = r.sizes
-    t, l = s.top_margin, s.left_margin
-    b0, r0 = t + s.height, l + s.width
-    if not (t or l or s.raw_height > b0 or s.raw_width > r0):
-        return None
-    full = r.raw_image
-    vis = r.raw_image_visible
-    lo = float(np.percentile(vis[::4, ::4], 0.1))
-    libraw_min = float(min(r.black_level_per_channel))
-    cols = None
-    if not layered and ncol > 1:
-        try:
-            cols = r.raw_colors
-        except Exception:
-            return None
-    vals = {c: [] for c in range(ncol)}
-    for rs, cs in ((slice(0, t), slice(None)), (slice(b0, None), slice(None)),
-                   (slice(t, b0), slice(0, l)), (slice(t, b0), slice(r0, None))):
-        reg = full[rs, cs]
-        if min(reg.shape[:2]) < 8:
-            continue
-        # stay 2 px away from the region's edges (light bleeding in from the image area)
-        reg = reg[2:-2, 2:-2]
-        med = float(np.median(reg))
-        sd = 1.4826 * float(np.median(np.abs(reg - med)))
-        if not (0 < sd <= 0.01 * r.white_level and med >= libraw_min - 2
-                and med <= lo + max(3 * sd, 2)):
-            continue
-        for c in range(ncol):
-            if layered:
-                vals[c].append(reg[..., c].ravel())
-            elif cols is not None:
-                vals[c].append(reg[cols[rs, cs][2:-2, 2:-2] == c])
-            else:
-                vals[c].append(reg.ravel())
-    if not all(vals[c] and sum(v.size for v in vals[c]) > 100 for c in range(ncol)):
-        return None
-    return np.array([float(np.median(np.concatenate(vals[c]))) for c in range(ncol)])
-
-
 def load_raw(meta: FrameMeta) -> RawFrame:
     """Load the visible raw data, rotated into the orientation the camera recorded.
-    Rotating only re-indexes pixels, so the noise statistics are untouched; the CFA
-    pattern is taken from LibRaw's per-pixel colour map after the same rotation."""
+    Formats with a module in sensor_formats/ are loaded by it; everything else through
+    LibRaw. Rotating only re-indexes pixels, so the noise statistics are untouched; the
+    CFA pattern is taken from LibRaw's per-pixel colour map after the same rotation."""
+    handler = handler_for(meta.path)
+    if handler is not None:
+        return handler.load_raw(meta)
     with rawpy.imread(str(meta.path)) as r:
         flip = int(r.sizes.flip or 0)
         # always copy: raw_image_visible is a view into LibRaw's buffer, freed on close
         raw = np.array(apply_flip(r.raw_image_visible, flip), order="C", copy=True)
+        if raw.ndim != 2:
+            raise AnalysisError(f"{meta.path.name}: raw data has {raw.shape[2]} values per "
+                                "pixel; this format needs a module in sensor_formats/.")
         pattern = r.raw_pattern
-        layered = raw.ndim == 3
-        if layered:                              # Foveon: one value per layer per pixel
+        if pattern is None:                      # monochrome / linear sensors
             pattern = np.zeros((1, 1), dtype=int)
-            colors = [f"layer{k + 1}" for k in range(raw.shape[2])]
-        elif pattern is None:                    # monochrome / linear sensors
-            pattern = np.zeros((1, 1), dtype=int)
-            colors = ["L"]
+            desc = "L"
         else:
             n = np.array(pattern).shape[0]
             pattern = np.array(apply_flip(r.raw_colors_visible, flip)[:n, :n])
-            # Name colour indices; duplicates (e.g. second G in RGBG) become 'G2'
-            colors, seen = [], {}
-            for ch in r.color_desc.decode():
-                seen[ch] = seen.get(ch, 0) + 1
-                colors.append(ch if seen[ch] == 1 else f"{ch}{seen[ch]}")
-        libraw_black = np.array(r.black_level_per_channel, dtype=float)[:len(colors)]
-        if libraw_black.size < len(colors):
-            libraw_black = np.full(len(colors), float(np.median(libraw_black)))
-        black, replaced = libraw_black, None
-        ob = _optical_black(r, len(colors), layered)
-        if ob is not None:
-            black = ob
-            if np.abs(ob - libraw_black).max() > 2:
-                replaced = libraw_black
+            desc = r.color_desc.decode()
+        # Name colour indices; duplicates (e.g. second G in RGBG) become 'G2'
+        colors, seen = [], {}
+        for ch in desc:
+            seen[ch] = seen.get(ch, 0) + 1
+            colors.append(ch if seen[ch] == 1 else f"{ch}{seen[ch]}")
+        black = np.array(r.black_level_per_channel, dtype=float)
         s = r.sizes
         w = s.crop_width or s.width
         h = s.crop_height or s.height
         if flip & 4:
             w, h = h, w
-        return RawFrame(meta, raw, pattern, colors, black, int(r.white_level), (w, h), flip,
-                        replaced)
+        return RawFrame(meta, raw, pattern, colors, black, int(r.white_level), (w, h), flip)
 
 
 def base_color(name: str) -> str:
@@ -933,19 +841,6 @@ def fit_pairs(rows) -> tuple[float, float]:
     return math.sqrt(sol[0]), 1.0 / sol[1]
 
 
-@dataclass
-class Saturation:
-    """Clipping point per colour index, in DN above black (black may differ per frame)."""
-    level: np.ndarray       # clip level: the saturation used for EDR/PDR
-    reject: np.ndarray      # pixels at or above this count as clipped
-    source: str             # how it was found (shown in the plot and CSV)
-    max_dn: float           # brightest value seen in the most exposed frame, DN above black
-
-    @property
-    def dn(self) -> float:
-        return float(np.min(self.level))
-
-
 def _clip_plateau(fr: RawFrame) -> float | None:
     """Raw value of a sharp clipping plateau: a value far more common than most, with almost
     no pixels above it (most cameras). None if there isn't one."""
@@ -955,7 +850,7 @@ def _clip_plateau(fr: RawFrame) -> float | None:
     if vals.size:
         big = counts > max(1e-3 * sub.size, 20 * np.median(counts))
         # a clip is the top of the data: almost nothing above it. This rules out histogram
-        # spikes lower down (processed DNGs) and the peak of soft clipping
+        # spikes lower down (processed DNGs)
         above = (counts.sum() - np.cumsum(counts)) / sub.size
         idx = np.nonzero(big & (above < 5e-3))[0]
         if idx.size:
@@ -963,81 +858,28 @@ def _clip_plateau(fr: RawFrame) -> float | None:
     return None
 
 
-def _clip_by_linearity(hi: RawFrame, lo: RawFrame):
-    """Soft clipping (clipped pixels spread over a range of values): compare the most
-    exposed frame with the next one. Unclipped areas scale with the exposure ratio K,
-    clipped ones don't. Uses 4x4-pixel block means so noise and sub-pixel movement don't
-    matter. Returns (level, reject) per colour index in DN above black, or None if nothing
-    clips."""
-    nc = len(hi.colors)
-    level, reject = np.full(nc, np.nan), np.full(nc, np.nan)
-    for (_, ci, _, _, _, pa), (_, _, _, _, _, pb) in zip(hi.planes(), lo.planes()):
-        if pa.shape != pb.shape:
-            return None
-        h, w = pa.shape[0] // 4 * 4, pa.shape[1] // 4 * 4
-        A = (pa[:h, :w].astype(np.float32) - hi.black[ci]).reshape(h // 4, 4, w // 4, 4)
-        B = (pb[:h, :w].astype(np.float32) - lo.black[ci]).reshape(h // 4, 4, w // 4, 4)
-        Ab, Bb = A.mean(axis=(1, 3)), B.mean(axis=(1, 3))
-        top = float(np.percentile(Ab, 99.9))
-        mid = (Ab > 0.02 * top) & (Ab < 0.4 * top) & (Bb > 0)
-        if top <= 0 or mid.sum() < 100:
-            continue
-        K = float(np.median(Ab[mid] / Bb[mid]))
-        if not K > 1.2:                       # frames must differ in exposure
-            continue
-        clipped = (K * Bb > 1.3 * Ab) & (Ab > 0.5 * top)
-        if clipped.sum() < max(50, 1e-3 * Ab.size):
-            continue
-        level[ci] = float(np.median(Ab[clipped]))
-        reject[ci] = float(np.percentile(A.transpose(0, 2, 1, 3)[clipped], 0.5))
-    if np.isnan(level).all():
-        return None
-    # a colour that never clipped shares the others' clip point
-    level[np.isnan(level)] = np.nanmedian(level)
-    reject[np.isnan(reject)] = np.nanmedian(reject)
-    return level, reject
-
-
 def measure_saturation(metas: list[FrameMeta]) -> Saturation:
-    """Clipping point of one ISO, from its most exposed frame (metas sorted by exposure):
-    a sharp clipping plateau if there is one, else soft clipping found by comparing with the
-    next frame, else the metadata white level."""
+    """Clipping point of one ISO, from its most exposed frame (metas sorted by exposure).
+    A format module's level is used if it has one, unless the data visibly clip lower;
+    otherwise the clipping plateau, else the metadata white level."""
     hi = load_raw(metas[-1])
     max_dn = float(max(np.max(p) - hi.black[ci] for _, ci, *_, p in hi.planes()))
     raw = _clip_plateau(hi)
+    plateau = None
     if raw is not None:
         level = raw - hi.black
-        return Saturation(level, level - 2, "observed clipping plateau", max_dn)
-    if len(metas) > 1:
-        found = _clip_by_linearity(hi, load_raw(metas[-2]))
-        if found is not None:
-            return Saturation(*found, "observed clipping (frames stop scaling)", max_dn)
+        plateau = Saturation(level, level - 2, "observed clipping plateau", max_dn)
+    handler = handler_for(metas[-1].path)
+    if handler is not None and hasattr(handler, "saturation"):
+        sat = handler.saturation(metas, hi)
+        if plateau is not None and plateau.dn < sat.dn:
+            plateau.source += f" (below the {sat.source})"
+            return plateau
+        return sat
+    if plateau is not None:
+        return plateau
     level = hi.white - hi.black
     return Saturation(level, level - 2, "metadata white level (nothing clips)", max_dn)
-
-
-def share_saturation(sats: dict[int, Saturation]) -> dict[int, str]:
-    """For ISOs that don't clip and so use the metadata white level: if other ISOs of the
-    camera clip more than 5% below it, that white level is wrong, so use their measured
-    clip point instead. Updates `sats`; returns a warning per changed ISO."""
-    measured = {i: s for i, s in sats.items() if s.source.startswith("observed")}
-    notes = {}
-    if not measured:
-        return notes
-    shared = np.median([s.level for s in measured.values()], axis=0)
-    shared_rej = np.median([s.reject for s in measured.values()], axis=0)
-    for iso, s in sats.items():
-        if iso in measured or not float(np.min(shared)) < 0.95 * s.dn:
-            continue
-        if s.max_dn > float(np.max(shared)):
-            continue                  # this ISO reached above it, so it isn't the clip
-        from_isos = ", ".join(str(i) for i in sorted(measured))
-        sats[iso] = Saturation(shared.copy(), shared_rej.copy(),
-                               f"clipping measured at ISO {from_isos}", s.max_dn)
-        notes[iso] = (f"brightest frame doesn't clip and the metadata white level "
-                      f"({s.dn:.0f} DN above black) is contradicted by the clipping measured at "
-                      f"ISO {from_isos}; using that ({float(np.min(shared)):.0f} DN)")
-    return notes
 
 
 # --------------------------------------------------------------------------- noise model
@@ -1116,10 +958,8 @@ class IsoResult:
 
 
 def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path | None,
-                camera_dir: Path, sat: Saturation, sat_note: str | None = None) -> IsoResult:
+                camera_dir: Path, sat: Saturation) -> IsoResult:
     warnings = [n for m in metas for n in m.notes]      # exposure.md overrides
-    if sat_note:
-        warnings.append(sat_note)
     metas = sorted(metas, key=lambda m: m.ev)
     evs = np.array([m.ev for m in metas])
     ref = int(np.argsort(evs)[(len(evs) - 1) // 2])          # median exposure = 0 EV
@@ -1139,7 +979,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     if grid.renumbered:
         print(f"         chart appears {grid.renumbered}; patches renumbered to match DR_Grid")
     if ref_frame.layered:
-        print(f"         stacked-layer (Foveon) sensor: {len(ref_frame.colors)} layers measured "
+        print(f"         stacked-layer sensor: {len(ref_frame.colors)} layers measured "
               f"as separate channels")
     black = float(np.median(ref_frame.black))
     del ref_frame
@@ -1151,7 +991,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
 
     # Frames one at a time (darkest first); keep the previous frame's blocks for the pair check
     stats, pair_rows, steps, prev = [], [], [], None
-    border_blacks, libraw_black = [], None
+    frame_blacks, black_note = [], ""
     for fi, m in enumerate(metas):
         fr = load_raw(m)
         if fr.flip != ref_flip:
@@ -1161,9 +1001,9 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
                 "changed within the bracket, so the frames don't line up. Re-shoot, or keep "
                 "the camera level so every frame records the same orientation.")
         st, blocks = measure_frame(fr, grid, fi, sat)
-        if fr.libraw_black is not None:
-            border_blacks.append(float(np.median(fr.black)))
-            libraw_black = float(np.median(fr.libraw_black))
+        if fr.black_note:
+            frame_blacks.append(float(np.median(fr.black)))
+            black_note = fr.black_note
         del fr
         stats += st
         if prev is not None:
@@ -1172,11 +1012,10 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
             pair_rows += rows
         prev = blocks
     del prev, blocks
-    if border_blacks:
-        rng = (f"{min(border_blacks):.0f}" if max(border_blacks) - min(border_blacks) < 1
-               else f"{min(border_blacks):.0f}-{max(border_blacks):.0f}")
-        print(f"         black level {rng} DN from the sensor's masked border, per frame "
-              f"(LibRaw reports {libraw_black:.0f} DN)")
+    if frame_blacks:
+        rng = (f"{min(frame_blacks):.0f}" if max(frame_blacks) - min(frame_blacks) < 1
+               else f"{min(frame_blacks):.0f}-{max(frame_blacks):.0f}")
+        print(f"         black level {rng} DN, measured per frame on the {black_note}")
     # measured exposure of each frame relative to the reference, chained through the steps
     cum = np.concatenate([[0.0], np.cumsum(steps)]) if steps else np.zeros(1)
     measured = list(cum - cum[ref]) if np.isfinite(cum).all() else [float("nan")] * len(metas)
@@ -1509,8 +1348,10 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
 # --------------------------------------------------------------------------- driver
 
 def is_camera_dir(d: Path) -> bool:
-    return any(p.suffix.lower() in RAW_EXTENSIONS for p in d.glob("*")) or any(
-        p.suffix.lower() in RAW_EXTENSIONS for p in d.glob("*/*"))
+    """A folder of camera files: RAW, or TIFFs (which are then reported as not raw)."""
+    exts = RAW_EXTENSIONS | PROCESSED_EXTENSIONS
+    return any(p.suffix.lower() in exts for p in d.glob("*")) or any(
+        p.suffix.lower() in exts for p in d.glob("*/*"))
 
 
 def _num(x, fmt="{:.6g}"):
@@ -1584,16 +1425,24 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
     return summary, patches
 
 
-def run_camera(camera_dir: Path, margin: float, debug: bool) -> Path:
+def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
+    """Analyse one camera folder. An ISO that fails is reported, added to `errors` and left
+    out of the outputs. Raises AnalysisError if the camera can't be analysed at all."""
     print(f"\n=== {camera_dir} ===")
     groups = discover(camera_dir)
     debug_dir = camera_dir / "debug" if debug else None
-    sats = {iso: measure_saturation(sorted(metas, key=lambda m: m.ev))
-            for iso, metas in groups.items()}
-    sat_notes = share_saturation(sats)
-    results = [analyse_iso(iso, metas, margin, debug_dir, camera_dir, sats[iso],
-                           sat_notes.get(iso))
-               for iso, metas in groups.items()]
+    results, failed = [], []
+    for iso, metas in groups.items():
+        try:
+            sat = measure_saturation(sorted(metas, key=lambda m: m.ev))
+            results.append(analyse_iso(iso, metas, margin, debug_dir, camera_dir, sat))
+        except AnalysisError as e:
+            failed.append(f"ISO {iso}: {e}")
+            errors.append(f"{camera_dir}, ISO {iso}: {e}")
+            sys.stdout.flush()
+            print(f"         ERROR: ISO {iso} skipped: {e}", file=sys.stderr)
+    if not results:
+        raise AnalysisError("no ISO could be analysed:\n  " + "\n  ".join(failed))
     summary, patches = write_csvs(results, camera_dir)
     out = camera_dir / "dr_results.png"
     try:
@@ -1607,7 +1456,6 @@ def run_camera(camera_dir: Path, margin: float, debug: bool) -> Path:
     print(f"  -> {patches}")
     if debug_dir:
         print(f"  -> {debug_dir}{Path('/')}iso_*_patches.jpg (patch detection overlays)")
-    return out
 
 
 def main(argv=None):
@@ -1639,19 +1487,22 @@ def main(argv=None):
         if any(q.is_dir() and is_camera_dir(q) and folder_iso(q) is None for q in p.iterdir()):
             cameras += sorted(q for q in p.iterdir()
                               if q.is_dir() and folder_iso(q) is None and is_camera_dir(q))
-        elif is_camera_dir(p):
-            cameras.append(p)
         else:
-            ap.error(f"No RAW files found under {p}")
+            cameras.append(p)           # a folder without RAW files is reported below
 
-    failed = 0
+    errors = []
     for cam in cameras:
         try:
-            run_camera(cam, args.margin, not args.no_debug)
+            run_camera(cam, args.margin, not args.no_debug, errors)
         except AnalysisError as e:
-            failed += 1
+            errors.append(f"{cam}: {e}")
+            sys.stdout.flush()
             print(f"\nERROR ({cam}): {e}", file=sys.stderr)
-    return 1 if failed else 0
+    if errors:
+        print(f"\n{len(errors)} error(s); these were skipped:", file=sys.stderr)
+        for e in errors:
+            print(f"  {e.splitlines()[0]}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
