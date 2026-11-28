@@ -68,6 +68,18 @@ function swatchLine(color, dash, marker = true) {
     ${dash ? 'stroke-dasharray="5 3"' : ""}/>${marker ? `<circle cx="15" cy="6" r="3.5" fill="${color}" stroke="#fcfcfb" stroke-width="1.5"/>` : ""}</svg>`;
 }
 
+/* DR-chart point markers: filled circle = clean raw noise, cross = noise reduction detected */
+const isNR = (r) => r.noise_reduction === 1;
+const NR_INK = "#5f6368";
+function nrLegend(rows) {
+  const dot = `<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="${NR_INK}"/></svg>`;
+  const cross = `<svg width="12" height="12"><path d="M2.2 2.2L9.8 9.8M2.2 9.8L9.8 2.2" stroke="${NR_INK}" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+  const any = rows.some(isNR);
+  return `<span class="item">${dot} no noise reduction detected</span>
+    <span class="item${any ? "" : " muted"}">${cross} noise reduction detected in the raw data (noise spatially smoothed, so DR reads high)</span>`;
+}
+const nrTip = (r) => (isNR(r) ? `<br><span class="warn-badge">× noise reduction detected</span>` : "");
+
 /* ================================================================ CAMERA VIEW */
 const plots = {};
 function camPlots() {
@@ -201,7 +213,8 @@ function renderCamera(keepView) {
 
   // DR vs ISO
   const edr = rows.map((r) => r.engineering_dr_ev), pdr = rows.map((r) => r.photographic_dr_ev);
-  const drTip = (i) => `<b>ISO ${isos[i]}</b><br><span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV`;
+  const drTip = (i) => `<b>ISO ${isos[i]}</b><br><span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${nrTip(rows[i])}`;
+  const nr = rows.map(isNR);
   const lo = Math.min(...pdr.filter(isFinite)), hi = Math.max(...edr.filter(isFinite));
   plots.dr.setOpts({
     xTicks: isos, xTickFmt: (v) => (labelled.has(v) ? String(v) : ""),
@@ -217,13 +230,14 @@ function renderCamera(keepView) {
   });
   plots.dr.setData({
     layers: [
-      { type: "line", x: isos, y: edr, color: SERIES_1, pointMarkers: true, markerSize: ms, hover: drTip },
-      { type: "line", x: isos, y: pdr, color: SERIES_2, pointMarkers: true, markerSize: ms, hover: drTip },
+      { type: "line", x: isos, y: edr, color: SERIES_1, pointMarkers: true, markerSize: ms, crosses: nr, hover: drTip },
+      { type: "line", x: isos, y: pdr, color: SERIES_2, pointMarkers: true, markerSize: ms, crosses: nr, hover: drTip },
     ],
     labels,
   }, keepView);
   $("#dr-legend").innerHTML = `<span class="item">${swatchLine(SERIES_1)} Engineering DR</span>
-    <span class="item">${swatchLine(SERIES_2)} Photographic DR</span>`;
+    <span class="item">${swatchLine(SERIES_2)} Photographic DR</span>
+    <span class="break"></span>${nrLegend(rows)}`;
 
   renderCamTable(cam, colorOf);
 }
@@ -354,13 +368,14 @@ function renderCompare(keepView) {
     const col = cmpColor(cam.id), rows = cam.summary, isos = rows.map((r) => r.iso);
     const edr = rows.map((r) => r.engineering_dr_ev), pdr = rows.map((r) => r.photographic_dr_ev);
     const tip = (i) => `<b>${esc(cam.folder)}</b> · ISO ${isos[i]}<br><span class="k">${esc(camName(cam))}</span><br>
-      <span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV`;
+      <span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${nrTip(rows[i])}`;
+    const nr = rows.map(isNR);
     if (state.cmpMetric !== "pdr") {
-      layers.push({ type: "line", x: isos, y: edr, color: col, pointMarkers: true, markerSize: 6, hover: tip });
+      layers.push({ type: "line", x: isos, y: edr, color: col, pointMarkers: true, markerSize: 6, crosses: nr, hover: tip });
       edr.forEach((v) => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     }
     if (state.cmpMetric !== "edr") {
-      layers.push({ type: "line", x: isos, y: pdr, color: col, dash: [7, 4], pointMarkers: true, markerSize: 6, hover: tip });
+      layers.push({ type: "line", x: isos, y: pdr, color: col, dash: [7, 4], pointMarkers: true, markerSize: 6, crosses: nr, hover: tip });
       pdr.forEach((v) => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     }
   }
@@ -368,7 +383,8 @@ function renderCompare(keepView) {
   plots.cdr.setData({ layers }, keepView);
   $("#cmp-legend").innerHTML = sel.map((cam) => `<span class="item">${swatchLine(cmpColor(cam.id), false)}${
     state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(cam.folder)} <span class="muted">${esc(camName(cam))}</span></span>`).join("")
-    + (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "");
+    + (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
+    + (sel.length ? `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}` : "");
 
   // read noise and full well vs ISO
   const metricLayers = (key, unit, digits) => sel.map((cam) => {

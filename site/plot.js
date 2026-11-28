@@ -85,6 +85,20 @@ function sprite(color, marker, size, alpha) {
   return c;
 }
 
+/* "×" point marker of diameter ~ms, with a surface-coloured halo so it reads on top of the line */
+function drawCross(g, x, y, ms, color) {
+  const r = ms / 2 + 0.5;
+  g.lineCap = "round";
+  for (const [w, c] of [[2.4 + 3, STYLE.surface], [2.4, color]]) {
+    g.lineWidth = w; g.strokeStyle = c;
+    g.beginPath();
+    g.moveTo(x - r, y - r); g.lineTo(x + r, y + r);
+    g.moveTo(x - r, y + r); g.lineTo(x + r, y - r);
+    g.stroke();
+  }
+  g.lineCap = "butt";
+}
+
 class Plot {
   /* opts: xLog, yLog, xLabel, yLabel, xTicks (fixed data values), xTickFmt, height,
      home: {x:[a,b], y:[a,b]} in data units (any entry may be null -> auto) */
@@ -118,7 +132,8 @@ class Plot {
   ix(v) { return this.o.xLog ? 10 ** v : v; }
   iy(v) { return this.o.yLog ? 10 ** v : v; }
 
-  /* layers: [{type:'points'|'line', x:[], y:[], color, size, alpha, marker | markers:[],
+  /* line layers may set crosses:[bool] to draw "×" instead of "●" at those points (pointMarkers)
+     layers: [{type:'points'|'line', x:[], y:[], color, size, alpha, marker | markers:[],
                width, dash, hover:(i)=>html, pointMarkers:bool}]
      hlines: [{y, dash, label}], labels: [{x, y, text, dy}] */
   setData({ layers = [], hlines = [], labels = [] }, keepView = false) {
@@ -303,6 +318,7 @@ class Plot {
       for (let i = 0; i < L.x.length; i++) {
         const x = this.sx(this.tx(L.x[i])), y = this.sy(this.ty(L.y[i]));
         if (!isFinite(x) || !isFinite(y)) continue;
+        if (L.crosses && L.crosses[i]) { drawCross(g, x, y, ms, L.color); continue; }
         g.beginPath(); g.arc(x, y, ms / 2 + 1.5, 0, 7); g.fillStyle = STYLE.surface; g.fill();
         g.beginPath(); g.arc(x, y, ms / 2, 0, 7); g.fillStyle = L.color; g.fill();
       }
