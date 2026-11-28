@@ -1,0 +1,7 @@
+# RAW captures and per-camera outputs (24 GB+). Results are published via tools/publish.py into site/data/.
+samples/
+
+# Python
+.venv/
+__pycache__/
+*.pyc

@@ -1,0 +1,273 @@
+# Camera dynamic range from a monitor chart
+
+`dr_analysis.py` measures the **engineering** and **photographic dynamic range** of a camera
+from bracketed RAW photos of `DR_Grid.jpg` displayed on a monitor. Nothing camera-specific
+is hard-coded: black level, white level, CFA layout and sensor resolution come from each RAW
+file (via rawpy/LibRaw), ISO / shutter / aperture from EXIF (or from an `exposure.md` for
+cameras that don't record them). Every RAW format LibRaw can decode is picked up.
+
+## Setup (once)
+
+```powershell
+cd C:\Users\Wesley\Desktop\Camera-DR
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+## Usage
+
+```powershell
+# one camera
+.venv\Scripts\python dr_analysis.py samples\a7rv
+
+# every camera folder under samples\
+.venv\Scripts\python dr_analysis.py samples
+```
+
+Output, written into each camera folder:
+
+| File | Contents |
+|---|---|
+| `dr_results.png` | SNR vs. signal, noise vs. signal, DR vs. ISO, and a summary table |
+| `dr_summary.csv` | One row per ISO: the noise model, DR results, bracket info and checks (columns below) |
+| `dr_patches.csv` | Every patch measurement (one row per frame × patch × colour), enough to refit the noise model or re-plot without reading the RAW files again |
+| `debug\iso_<ISO>_patches.jpg` | Detected chart grid (yellow) and measured patch areas (green). Check these when adding a new camera |
+
+Options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--margin` | `0.25` | Fraction trimmed from each side of a patch before measuring (0.25 = central 50%) |
+| `--ev-step` | `1/3` | Camera exposure scale, used to turn nominal EXIF values (1/30 s, f/5.6) into exact ones. Use `0.5` for half-stop cameras, `0` to take EXIF as-is |
+| `--coc-divisor` | `1442` | Circle of confusion = sensor diagonal / this (Claff: 0.030 mm on full frame) |
+| `--no-debug` | off | Skip the patch-overlay images |
+
+The script exits with code 1 if any camera fails, for example on an ISO mismatch or when the chart isn't found.
+
+### CSV columns
+
+Missing values (e.g. a measurement that wasn't possible) are left empty. All signal values are in DN above black.
+
+**`dr_summary.csv`**
+
+| Column | Meaning |
+|---|---|
+| `camera_folder`, `make`, `model`, `iso`, `n_frames` | Identification |
+| `bracket_exif_min_ev` / `_max_ev` | Bracket range from shutter and aperture (relative to the median exposure) |
+| `bracket_measured_min_ev` / `_max_ev` | The same, measured from the images |
+| `black_level_dn`, `saturation_dn` | Black level (raw, of the median-exposure frame) and clipping point (DN above black) |
+| `saturation_source` | How the clipping point was found (see *How it works*, step 4) |
+| `read_noise_dn`, `gain_e_per_dn`, `prnu` | Fitted noise model: σ² = read² + S/gain + (PRNU·S)² |
+| `read_noise_e`, `full_well_e` | Read noise and saturation in electrons |
+| `engineering_dr_ev`, `photographic_dr_ev` | The two DR results |
+| `engineering_dr_measured_ev` | SNR = 1 crossing read straight from the data, without the model (empty if the data never reach SNR 1) |
+| `pdr_signal_dn`, `pdr_snr_per_pixel`, `coc_divisor` | Signal at the photographic DR floor, the per-pixel SNR that floor corresponds to, and the CoC divisor used |
+| `sensor_width_px`, `sensor_height_px` | Active sensor size |
+| `pair_read_noise_dn`, `pair_gain_e_per_dn` | Bracket-pair (temporal-only) check |
+| `read_noise_extrapolated` | 1 if the darkest patch never reached the read-noise floor |
+| `n_patch_measurements` | Number of patch measurements used in the fit |
+| `gain_<colour>_e_per_dn` | Gain fitted separately for each colour channel |
+| `warnings` | Warnings for this ISO, separated by ` \| ` |
+
+**`dr_patches.csv`**: `iso`, `file`, `exposure_time_s`, `f_number`, `rel_ev_exif`,
+`rel_ev_measured`, `is_reference_frame`, `patch_row`, `patch_col`, `patch_index` (0–76, row
+by row from the top left), `color`, `mean_dn`, `variance_dn2`, `noise_dn`, `snr`,
+`signal_rel_saturation_ev`, `n_pixels`.
+
+Example: refit or re-plot in pandas:
+
+```python
+import pandas as pd
+p = pd.read_csv("samples/a7rv/dr_patches.csv")
+iso100 = p[p.iso == 100]          # mean_dn vs variance_dn2 -> your own noise fit
+s = pd.read_csv("samples/a7rv/dr_summary.csv")
+s.plot(x="iso", y=["engineering_dr_ev", "photographic_dr_ev"], logx=True)
+```
+
+## Interactive viewer (`site\`)
+
+A static web page (plain HTML/JS, no build step) that reads the CSVs directly. It runs on
+GitHub Pages or on localhost.
+
+```powershell
+# local: reads samples\ live, opens http://localhost:8000
+.venv\Scripts\python tools\serve.py
+
+# publish: copy the CSVs (never RAW files) into site\data\, then commit site\
+.venv\Scripts\python tools\publish.py              # --png / --debug also copy dr_results.png / the overlays
+.venv\Scripts\python tools\serve.py --published    # preview exactly what will be published
+```
+
+| Path | Contents |
+|---|---|
+| `site\index.html`, `app.js`, `plot.js`, `loader.js`, `style.css` | The page: views, canvas charts, CSV loading |
+| `site\data\cameras.json` | List of camera folders. A static host can't list directories, so `publish.py` writes it |
+| `site\data\<camera>\` | `dr_summary.csv` and `dr_patches.csv` copied from `samples\` (about 1 MB per camera). `dr_results.png` and `debug\*.jpg` only with `--png` / `--debug`: together they add ~8 MB per camera, and every republish adds them to the git history again |
+| `tools\publish.py` | `samples\` → `site\data\`. Copies only changed files and removes cameras that are gone |
+| `tools\serve.py` | Local server. Live mode builds `cameras.json` on each request and serves only those output files from `samples\` |
+
+The page must be served over http; opening `index.html` as a file shows an error explaining this.
+`samples\` is in `.gitignore`. The page has two views:
+
+* **Camera**: the same charts and table as `dr_results.png`. You can toggle ISOs and colour
+  channels, hover a patch to see its frame, patch number, signal and SNR, and click a table row to
+  show only that ISO. Links lead to the CSVs, and to `dr_results.png` and the debug overlays when
+  they're available: always in `serve.py` live mode, online only if published with `--png` / `--debug`.
+* **Compare**: up to 8 cameras. Shows DR vs. ISO (EDR solid, PDR dashed), read noise and full well
+  vs. ISO, and SNR curves at one ISO. SNR can be per pixel or normalised to the CoC, against
+  EV or electrons. A side-by-side table follows.
+
+In every chart: scroll to zoom (scroll over an axis to zoom only that axis), drag to pan,
+Shift+drag to box-zoom, double-click to reset. The URL (`#camera=a7rv-14bit`,
+`#compare=a7rv-14bit,a100&iso=400`) restores the view, so it can be bookmarked.
+
+## Sorting new shots into ISO folders
+
+Copy the RAW files straight into the camera folder, then:
+
+```powershell
+.venv\Scripts\python sort_by_iso.py samples\a7rv --dry-run   # preview
+.venv\Scripts\python sort_by_iso.py samples\a7rv             # move into 100\, 200\, ...
+```
+
+* Each RAW goes into the folder named after the ISO in its metadata. An existing folder like `ISO100` is reused.
+* Files with the same name and a different extension (JPEG, `.xmp`) move with their RAW.
+* Nothing is overwritten. Files without an ISO in their metadata (e.g. Minolta RD-175 `.MDC`)
+  stay where they are and are listed. Sort those by hand and add an `exposure.md`.
+* `--fix` also moves RAWs that are already in the wrong ISO folder.
+* The summary flags any ISO whose frame count differs from the rest (an incomplete bracket).
+
+## Folder layout
+
+```
+samples/
+  <camera>/            any name; one folder per camera
+    <iso>/             e.g. 100, ISO100, iso_3200 (optional)
+      *.ARW|*.CR3|*.NEF|*.RAF|*.DNG|*.MDC|...   the bracketed frames for that ISO
+      exposure.md      only needed if the files don't record ISO/shutter/aperture
+```
+
+* Files are grouped by their **ISO** (see *Exposure metadata* below). If the parent folder
+  name contains a number, it must match that ISO. **On any mismatch the run stops** and lists every offending file:
+
+  ```
+  ERROR (samples\a7rv): ISO mismatch between folder name and image metadata:
+    200\DSC09577.ARW: folder says ISO 200, metadata says ISO 100
+  Move the file(s) to the correct ISO folder and re-run.
+  ```
+* The bracket can be any number of frames and any spacing. Relative exposure is computed
+  per frame from EXIF as `log2(t / N²)`, so shutter and aperture differences are both
+  counted. The median exposure is 0 EV.
+
+## Exposure metadata
+
+ISO, shutter speed and aperture are read per file, in this order:
+
+1. **EXIF** in the RAW file.
+2. **LibRaw's own parser**, which reads some maker formats EXIF readers don't.
+3. **`exposure.md`** in the file's ISO folder, for anything still missing. Old cameras such
+   as the Minolta RD-175 record no exposure data at all.
+
+If a value is missing and the folder has no `exposure.md`, **the run stops**. The error message
+includes a ready-to-fill table listing that folder's files. Format:
+
+```markdown
+| File     | Shutter | Aperture | ISO |
+|----------|---------|----------|-----|
+| M001.MDC | 1/8     | f/6.7    | 800 |
+| M002.MDC | 1/2     | 6.7      | 800 |
+```
+
+* Column names are not case sensitive. `Shutter Speed`, `Exposure`, `F-number` and `f`
+  are also accepted. Column order doesn't matter.
+* File names are matched case-insensitively, with or without the extension.
+* Shutter as `1/60`, `0.4`, `2s` or `2"`; aperture as `f/2.8`, `F2.8` or `2.8`; ISO as `800`
+  or `ISO 800`.
+* Every file whose metadata is incomplete must be listed. Otherwise the run stops and names
+  the missing file.
+* If a file has its own metadata *and* is listed, the sheet wins. Any disagreement (ISO
+  at all, shutter or aperture by more than 1/6 stop) is reported as a warning so a stale
+  sheet doesn't go unnoticed.
+* Use the values the camera was set to. They are snapped to the `--ev-step` scale like EXIF
+  values.
+
+## Capture procedure
+
+1. Tripod, chart in focus or slightly defocused (defocus hides the monitor pixel grid), the
+   **chart covering the image centre**, and the **white border visible on all four sides** of
+   the grid. The border may run off the edge of the frame. Any sensor aspect ratio works, and
+   whatever surrounds the monitor (desk, cables) doesn't matter.
+2. Show `DR_Flat.jpg` full screen and set the exposure so it meters 0 EV.
+3. Switch to `DR_Grid.jpg` and shoot the bracket (e.g. −6, −3, 0, +3, +6 EV) without
+   moving the camera. The pair check below needs the frames aligned.
+4. Repeat per ISO into its own folder.
+
+## How it works
+
+1. **Orientation.** Raw data is rotated into the orientation the camera recorded (LibRaw's
+   flip flag). Some backs, such as the Leaf Aptus, store the sensor in portrait and flag a 90°
+   rotation. This only moves pixels; the colour pattern is rotated with it. All frames of an
+   ISO must carry the same flag. Patches are numbered as on `DR_Grid.jpg`: patch 0 is the
+   darkest and numbering follows reading order. The numbering is corrected automatically if
+   the chart appears upside down.
+2. **Chart detection.** Uses the median-exposure frame of each ISO. Scan lines start inside
+   the chart and walk outward. Each brightness profile (log scale, so vignetting doesn't
+   matter) is split into steps sized in stops. The edge is the last rise to a new brightest
+   level before the bezel's drop or the image edge; that is the white border, the brightest
+   thing on the monitor. Row-to-row steps inside the chart are always followed by further
+   rises, so they are skipped. Steps are judged by size, not steepness (minimum 0.3 EV), so
+   defocused charts work. Edges are fitted with quadratics so lens distortion is followed, and
+   the 11×7 grid is mapped with a Coons patch. Interior row and column boundaries are then refined from the image. Patch
+   boxes are taken directly in raw coordinates; the image is never resampled.
+3. **Patch statistics.** Measured per CFA colour on the un-demosaiced raw data, black level
+   subtracted. Foveon sensors (Sigma `.X3F`) have no CFA: every pixel has three stacked
+   photodiodes, and each layer is measured as its own channel (`layer1`–`layer3`, in
+   LibRaw's order), at the true per-layer resolution (2651×1767 on the SD14, not the
+   marketed 14 MP). A fitted plane is removed from each patch (vignetting, screen falloff)
+   and hot pixels are clipped. Patches with any pixel at the clipping point are dropped.
+   * **Black level.** Taken from the file (LibRaw), except where the sensor's masked border
+     (optical black) is present and really looks like black: dark, uniform and noisy. Then
+     it is measured there, per frame and per colour. Most cameras' borders hold image data
+     or padding and are ignored. The Sigma SD14 reports 15 DN, while its border shows
+     66–4448 DN, changing from frame to frame.
+4. **Saturation.** Found from the brightest frame of each ISO, in DN above black:
+   * a clipping plateau, meaning a raw value far more common than most, with almost nothing
+     above it (most cameras). Histogram spikes lower down, as in processed DNGs such as the
+     iPhone's, are not taken for clipping;
+   * otherwise, soft clipping, where clipped pixels spread over a range of values (Foveon).
+     It is found by comparing with the next-brightest frame: unclipped areas scale with the
+     exposure ratio, clipped ones don't;
+   * otherwise the metadata white level. If other ISOs of the same camera clip more than 5%
+     below that white level, it is evidently wrong for this camera, and their measured clip
+     point is used instead, with a warning.
+
+   With several colours, the lowest clip point is used.
+5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colours pooled.
+   All photosites share one gain, and the pink chart puts R/B and G at different levels,
+   which widens the coverage. Per-channel gains are also fitted, with a warning if they
+   disagree.
+6. **Dynamic range.**
+   * **Engineering DR** = `log2(saturation / read noise)`, where SNR = 1.
+   * **Photographic DR** (Bill Claff / photonstophotos.net) = `log2(saturation / S₂₀)`, where
+     S₂₀ is the signal at which SNR **normalised to a circle of confusion of diagonal/1442**
+     reaches 20. Per pixel that is SNR = 20 · 1442 / diagonal_px (2.52 for a 61 MP sensor).
+     This makes cameras of different resolutions comparable.
+7. **Bracket checks.**
+   * *Measured bracket:* exposure steps measured from the patch means, compared with EXIF.
+     A warning appears above 0.35 EV.
+   * *Pair check:* `frame_j − k·frame_i` from adjacent brackets cancels everything that
+     scales with exposure (chart and monitor texture, PRNU), leaving pure temporal noise.
+     Read noise and gain are refitted from these differences and compared with the main fit.
+     A warning appears above 10%.
+
+## Notes / limitations
+
+* A monitor covers only about 10 stops in one frame. The bracket extends the measured
+  range, and EDR/PDR come from the fitted model. If the darkest patches never reach the
+  read-noise floor, the read noise is marked `*` (extrapolated) in the table.
+* The sensor's masked border (optical black) is only used for the black level, and only
+  where it looks genuine (step 3). Read noise always comes from the chart's darkest patches.
+* Cameras that clip at black (some Nikons): patches with many pixels at the floor are
+  excluded automatically.
+* Raw files with heavy in-camera noise reduction at high ISO will report optimistic numbers.
+  That's a property of the file, not the script.

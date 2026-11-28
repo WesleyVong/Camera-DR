@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera dynamic range</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="brand">Camera dynamic range</div>
+  <div class="tabs" role="tablist">
+    <button data-mode="camera" role="tab">Camera</button>
+    <button data-mode="compare" role="tab">Compare</button>
+  </div>
+  <div class="help">Scroll to zoom (over an axis: that axis only) · drag to pan · Shift+drag to box-zoom · double-click to reset</div>
+</nav>
+
+<main id="camera-view" hidden>
+  <header>
+    <div class="title-row">
+      <h1 id="cam-title"></h1>
+      <label class="picker">Camera <select id="cam-select"></select></label>
+    </div>
+    <p class="sub" id="cam-sub"></p>
+  </header>
+
+  <section class="filters">
+    <div class="filter-row">
+      <span class="flabel">ISO</span>
+      <div id="iso-chips" class="chips"></div>
+      <button class="mini" id="iso-all">All</button>
+      <button class="mini" id="iso-none">None</button>
+      <span class="hint">click to toggle · Shift+click to show only that ISO</span>
+    </div>
+    <div class="filter-row">
+      <span class="flabel">Show</span>
+      <label><input type="checkbox" id="show-pts" checked> patches</label>
+      <label><input type="checkbox" id="show-model" checked> noise model</label>
+      <span class="sep"></span>
+      <span class="flabel">Channels</span>
+      <span id="chan-toggles"></span>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>SNR vs. signal <span class="muted">(points: patches, lines: noise model)</span></h2>
+      <div id="p-snr"></div>
+    </section>
+    <section class="panel">
+      <h2>Noise vs. signal <span class="muted">(marker: ○ R &nbsp;□ G &nbsp;△ B)</span></h2>
+      <div id="p-noise"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Dynamic range vs. ISO</h2>
+    <div class="legend" id="dr-legend"></div>
+    <div id="p-dr"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Results per ISO <span class="muted">(click a row to show only that ISO in the noise charts)</span></h2>
+    <div class="table-wrap"><table id="cam-table" class="data"></table></div>
+    <div id="cam-notes" class="notes"></div>
+    <div id="cam-warnings" class="warnings"></div>
+  </section>
+</main>
+
+<main id="compare-view" hidden>
+  <header>
+    <h1>Camera comparison</h1>
+    <p class="sub">Pick up to 8 cameras. Colours stay with a camera while it is selected.</p>
+  </header>
+
+  <section class="filters">
+    <div class="filter-row"><span class="flabel">Cameras</span><div id="cmp-cams" class="chips"></div></div>
+    <div class="filter-row">
+      <span class="flabel">DR</span>
+      <label><input type="radio" name="cmp-metric" value="both" checked> both</label>
+      <label><input type="radio" name="cmp-metric" value="edr"> engineering</label>
+      <label><input type="radio" name="cmp-metric" value="pdr"> photographic</label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Dynamic range vs. ISO <span class="muted">(solid: engineering DR, dashed: photographic DR)</span></h2>
+    <div class="legend" id="cmp-legend"></div>
+    <div id="c-dr"></div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>Read noise vs. ISO <span class="muted">(electrons)</span></h2>
+      <div id="c-read"></div>
+    </section>
+    <section class="panel">
+      <h2>Full well vs. ISO <span class="muted">(electrons at saturation)</span></h2>
+      <div id="c-fw"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>SNR vs. signal at one ISO</h2>
+    <div class="filter-row inpanel">
+      <label>ISO <select id="cmp-iso"></select></label>
+      <span class="hint">cameras without this ISO use their nearest one (marked ≈)</span>
+      <span class="sep"></span>
+      <span class="flabel">SNR</span>
+      <label title="SNR scaled to a circle of confusion of diagonal/1442, so different resolutions compare fairly (photonstophotos.net)"><input type="radio" name="cmp-norm" value="coc" checked> normalised to CoC</label>
+      <label><input type="radio" name="cmp-norm" value="px"> per pixel</label>
+      <span class="sep"></span>
+      <span class="flabel">Signal</span>
+      <label><input type="radio" name="cmp-x" value="ev" checked> EV below saturation</label>
+      <label><input type="radio" name="cmp-x" value="e"> electrons</label>
+      <span class="sep"></span>
+      <label><input type="checkbox" id="cmp-pts"> patches</label>
+    </div>
+    <div id="c-snr"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Side by side <span class="muted" id="cmp-table-sub"></span></h2>
+    <div class="table-wrap"><table id="cmp-table" class="data"></table></div>
+    <div class="notes" id="cmp-notes"></div>
+  </section>
+</main>
+
+<p id="loading" class="nodata">Loading camera data…</p>
+<div id="nodata" class="nodata" hidden>
+  <p>No camera data could be loaded. <span id="nodata-detail" class="muted"></span></p>
+  <p>This page reads <code>data/cameras.json</code> and the CSVs next to it, so it has to be served over http.
+    Opening <code>index.html</code> as a file doesn't work. Locally, run
+    <code>.venv\Scripts\python tools\serve.py</code> from the project folder.
+    To publish, run <code>tools\publish.py</code> to copy the results into <code>site\data\</code>.</p>
+</div>
+
+<script src="loader.js"></script>
+<script src="plot.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

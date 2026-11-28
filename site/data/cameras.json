@@ -1,0 +1,106 @@
+{
+ "cameras": [
+  {
+   "folder": "a100",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "a350",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "a6400-14bit",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "a7rv-12bit",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "a7rv-14bit",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dcs645m",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dp1s",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dp2-merrill",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "iphone18-wide",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "istD",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "k-x",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "km7d",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "leaf-aptus-22",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nex5",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "rd175",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sd14",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sd9",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  }
+ ]
+}

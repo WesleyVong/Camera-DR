@@ -1,0 +1,6 @@
+rawpy>=0.28
+numpy>=2.5
+scipy>=1.18
+matplotlib>=3.11
+opencv-python>=5.1
+exifread>=3.5
