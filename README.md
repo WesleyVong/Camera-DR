@@ -10,7 +10,7 @@ picked up.
 ## Setup (once)
 
 ```powershell
-cd C:\Users\Wesley\Desktop\Camera-DR
+cd Camera-DR   # the folder you cloned or unpacked this project into
 py -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
