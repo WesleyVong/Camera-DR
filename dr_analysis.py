@@ -815,6 +815,100 @@ def bracket_pair(prev: dict, cur: dict):
     return math.log2(K), rows
 
 
+def _plane_residual(block: np.ndarray) -> np.ndarray:
+    """Block minus its best-fit plane, with 5-sigma outliers set to 0."""
+    h, w = block.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    A = np.column_stack([np.ones(block.size), xx.ravel(), yy.ravel()])
+    z = block.ravel().astype(np.float64)
+    res = z - A @ np.linalg.lstsq(A, z, rcond=None)[0]
+    sd = res.std()
+    if sd > 0:
+        res[np.abs(res) > 5 * sd] = 0.0
+    return res.reshape(h, w)
+
+
+def noise_texture(prev: dict, cur: dict, step: float) -> list[tuple]:
+    """Spatial structure of the temporal noise, from D = cur - K*prev in every shared patch
+    block (one colour plane each). Raw noise is independent from pixel to pixel; noise
+    reduction smooths it (neighbours correlate, binned noise falls slower than 1/k^2),
+    sharpening or remosaicing anti-correlates it. Per block returns
+    (mean signal, corr horizontal, corr vertical, binning ratio 2x2, binning ratio 4x4),
+    with binning ratio = k^2 var(k x k block means) / var(pixels): 1 for white noise."""
+    if not np.isfinite(step):
+        return []
+    K = 2.0 ** step
+    out = []
+    for k in prev:
+        if k not in cur or cur[k].shape != prev[k].shape or min(cur[k].shape) < 16:
+            continue
+        D = _plane_residual(cur[k].astype(np.float64) - K * prev[k])
+        v = D.var()
+        if v <= 0:
+            continue
+        ratios = []
+        for b in (2, 4):
+            h, w = D.shape[0] // b * b, D.shape[1] // b * b
+            ratios.append(b * b * D[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3)).var()
+                          / D[:h, :w].var())
+        out.append((float(cur[k].mean()),
+                    float((D[:, 1:] * D[:, :-1]).mean() / v),
+                    float((D[1:] * D[:-1]).mean() / v), *ratios))
+    return out
+
+
+def summarise_texture(texture: list[tuple]) -> dict:
+    """Medians of the noise_texture measures over all patch blocks and bracket pairs, plus the
+    4x4 binning ratio of the darker and brighter half of the blocks separately (noise
+    reduction is often stronger in the shadows). Empty if there are too few blocks."""
+    if len(texture) < 20:
+        return {}
+    t = np.array(texture)
+    dark = t[:, 0] <= np.median(t[:, 0])
+    return {"corr_h": float(np.median(t[:, 1])), "corr_v": float(np.median(t[:, 2])),
+            "bin2": float(np.median(t[:, 3])), "bin4": float(np.median(t[:, 4])),
+            "bin4_dark": float(np.median(t[dark, 4])),
+            "bin4_bright": float(np.median(t[~dark, 4])), "n_blocks": len(t)}
+
+
+# Noise-reduction thresholds. Clean raw noise gives a 4x4 binning ratio of 1.00-1.08 and
+# neighbour correlation below 0.03; in-camera raw NR raises them to ~1.2-1.5 and ~0.05-0.12.
+NR_BIN4_RISE = 0.10     # rise of the 4x4 binning ratio over the camera's cleanest ISO
+NR_CORR_RISE = 0.02     # rise of the mean neighbour correlation over the cleanest ISO
+SMOOTHED_BIN4 = 1.15    # 4x4 ratio at the cleanest ISO above this: smoothed at every ISO
+SHARPENED_BIN4 = 0.90   # ... below this: anti-correlated (sharpened / processed) at every ISO
+
+
+def flag_noise_reduction(results: list) -> str:
+    """Set IsoResult.nr_flag per ISO, comparing its noise texture with the camera's cleanest
+    ISO (lowest 4x4 binning ratio). An ISO is flagged "noise reduction" when both the binning
+    ratio and the neighbour correlation rise past the thresholds. Returns a camera-wide note
+    when even the cleanest ISO is far from white noise (raw data processed at every ISO),
+    else ""."""
+    tx = [r for r in results if r.texture]
+    if not tx:
+        return ""
+    corr = {r.iso: (r.texture["corr_h"] + r.texture["corr_v"]) / 2 for r in tx}
+    base_bin4 = min(r.texture["bin4"] for r in tx)
+    base_corr = min(corr.values())
+    for r in tx:
+        if (r.texture["bin4"] - base_bin4 >= NR_BIN4_RISE
+                and corr[r.iso] - base_corr >= NR_CORR_RISE):
+            r.nr_flag = "noise reduction"
+            r.warnings.append(
+                f"noise reduction detected: 4x4 binning ratio {r.texture['bin4']:.2f} vs "
+                f"{base_bin4:.2f}, neighbour corr {corr[r.iso]:+.3f} vs {base_corr:+.3f} at the "
+                "cleanest ISO; gain, read noise and DR at this ISO are biased")
+    if base_bin4 >= SMOOTHED_BIN4:
+        return (f"noise is spatially smoothed at every ISO (4x4 binning ratio >= "
+                f"{base_bin4:.2f}): raw data filtered or interpolated in camera; gain and read "
+                "noise are biased")
+    if base_bin4 <= SHARPENED_BIN4:
+        return (f"noise is anti-correlated at every ISO (4x4 binning ratio <= {base_bin4:.2f}): "
+                "raw data sharpened or processed in camera; gain and read noise are biased")
+    return ""
+
+
 def fit_pairs(rows) -> tuple[float, float]:
     """Fit var(D) = read^2 (1 + K^2) + (S_cur + K^2 S_prev) / gain  (relative least squares,
     MAD outlier rejection). Returns (read noise DN, gain e-/DN) or nans."""
@@ -955,6 +1049,8 @@ class IsoResult:
     warnings: list[str]
     black: float = float("nan")     # reference frame's black level (DN, median over colours)
     sat_source: str = ""            # how the saturation level was found
+    texture: dict = field(default_factory=dict)   # noise_texture medians (see summarise_texture)
+    nr_flag: str = ""               # noise-reduction verdict, set per camera (flag_noise_reduction)
 
 
 def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path | None,
@@ -990,7 +1086,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
         print(f"         saturation {sat_dn:.0f} DN above black: {sat.source}")
 
     # Frames one at a time (darkest first); keep the previous frame's blocks for the pair check
-    stats, pair_rows, steps, prev = [], [], [], None
+    stats, pair_rows, steps, prev, texture = [], [], [], None, []
     frame_blacks, black_note = [], ""
     for fi, m in enumerate(metas):
         fr = load_raw(m)
@@ -1010,6 +1106,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
             step, rows = bracket_pair(prev, blocks)
             steps.append(step)
             pair_rows += rows
+            texture += noise_texture(prev, blocks, step)
         prev = blocks
     del prev, blocks
     if frame_blacks:
@@ -1076,12 +1173,16 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
 
     res = IsoResult(iso, metas, rel_ev, measured, ref, sat_dn, stats, fit, channel_gain,
                     edr, pdr, edr_measured, read_extrapolated, pair_read, pair_gain, warnings,
-                    black, sat.source)
+                    black, sat.source, summarise_texture(texture))
     print(f"         {len(stats)} patch measurements | read {fit.read_noise:.2f} DN | "
           f"gain {fit.gain_e_per_dn:.3f} e-/DN | sat {sat_dn:.0f} DN | "
           f"EDR {edr:.2f} EV | PDR {pdr:.2f} EV")
     print(f"         measured bracket {', '.join(f'{x:+.2f}' for x in measured)} EV | "
           f"pair check: read {pair_read:.2f} DN, gain {pair_gain:.3f} e-/DN")
+    tx = res.texture
+    if tx:
+        print(f"         noise texture: neighbour corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
+              f"(h / v), binning ratio {tx['bin2']:.2f} (2x2) / {tx['bin4']:.2f} (4x4)")
     for w in warnings:
         print(f"         WARNING: {w}")
     return res
@@ -1290,7 +1391,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
         meas = [m for m in r.measured_ev if np.isfinite(m)]
         g = r.fit.gain_e_per_dn
         rows.append([
-            str(r.iso),
+            str(r.iso) + (" †" if r.nr_flag else ""),
             f"{min(r.rel_ev):+.1f} … {max(r.rel_ev):+.1f}  ({len(r.frames)})",
             f"{min(meas):+.1f} … {max(meas):+.1f}" if len(meas) > 1 else "–",
             f"{r.fit.read_noise:.2f}" + ("*" if r.read_extrapolated else ""),
@@ -1328,6 +1429,9 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     ]
     if any(r.read_extrapolated for r in results):
         notes.append("* read noise extrapolated: darkest measured patch above the noise floor.")
+    if any(r.nr_flag for r in results):
+        notes.append("† noise reduction detected in the raw data (noise spatially smoothed): "
+                     "gain, read noise and DR at these ISOs are biased.")
     warn = sum(len(r.warnings) for r in results)
     if warn:
         notes.append(f"{warn} warning(s) — see console output or the 'warnings' column of "
@@ -1379,7 +1483,9 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
             "engineering_dr_ev", "photographic_dr_ev", "engineering_dr_measured_ev",
             "pdr_signal_dn", "pdr_snr_per_pixel", "coc_divisor", "sensor_width_px",
             "sensor_height_px", "pair_read_noise_dn", "pair_gain_e_per_dn",
-            "read_noise_extrapolated", "n_patch_measurements"]
+            "read_noise_extrapolated", "n_patch_measurements",
+            "noise_corr_h", "noise_corr_v", "noise_bin2_ratio", "noise_bin4_ratio",
+            "noise_reduction"]
     chans = sorted({c for r in results for c in r.channel_gain})
     cols += [f"gain_{c}_e_per_dn" for c in chans] + ["warnings"]
     with open(summary, "w", newline="", encoding="utf-8") as fh:
@@ -1398,6 +1504,9 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                 _num(r.fit.signal_at_snr(t_pdr)), _num(t_pdr), _num(float(COC_DIVISOR)),
                 w, h, _num(r.pair_read), _num(r.pair_gain),
                 int(r.read_extrapolated), len(r.stats),
+                *[_num(r.texture.get(k, float("nan"))) for k in
+                  ("corr_h", "corr_v", "bin2", "bin4")],
+                int(bool(r.nr_flag)) if r.texture else "",
                 *[_num(r.channel_gain.get(c, float("nan"))) for c in chans],
                 " | ".join(r.warnings),
             ])
@@ -1443,6 +1552,14 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
             print(f"         ERROR: ISO {iso} skipped: {e}", file=sys.stderr)
     if not results:
         raise AnalysisError("no ISO could be analysed:\n  " + "\n  ".join(failed))
+    camera_note = flag_noise_reduction(results)
+    nr = [r.iso for r in results if r.nr_flag]
+    if nr:
+        print(f"  WARNING: noise reduction detected at ISO {', '.join(map(str, nr))}")
+    if camera_note:
+        print(f"  WARNING: {camera_note}")
+        for r in results:
+            r.warnings.append(camera_note)
     summary, patches = write_csvs(results, camera_dir)
     out = camera_dir / "dr_results.png"
     try:

@@ -71,6 +71,8 @@ Missing values (e.g. a measurement that wasn't possible) are left empty. All sig
 | `pair_read_noise_dn`, `pair_gain_e_per_dn` | Bracket-pair (temporal-only) check |
 | `read_noise_extrapolated` | 1 if the darkest patch never reached the read-noise floor |
 | `n_patch_measurements` | Number of patch measurements used in the fit |
+| `noise_corr_h`, `noise_corr_v`, `noise_bin2_ratio`, `noise_bin4_ratio` | Spatial structure of the temporal noise (see *How it works*, step 8) |
+| `noise_reduction` | 1 if noise reduction was detected at this ISO |
 | `gain_<colour>_e_per_dn` | Gain fitted separately for each colour channel |
 | `warnings` | Warnings for this ISO, separated by ` \| ` |
 
@@ -252,6 +254,18 @@ includes a ready-to-fill table listing that folder's files. Format:
      scales with exposure (chart and monitor texture, PRNU), leaving pure temporal noise.
      Read noise and gain are refitted from these differences and compared with the main fit.
      A warning appears above 10%.
+8. **Noise-reduction check.** The same bracket-pair differences contain only temporal
+   noise, which is independent from pixel to pixel in untouched raw data. In every patch
+   (one colour plane, minus a fitted plane) the script measures:
+   * *neighbour correlation*, horizontal and vertical (0 for raw noise);
+   * *binning ratio* `k² · var(k×k block means) / var(pixels)` for k = 2 and 4 (1 for raw
+     noise; above 1 when the noise is smoothed, below 1 when it is sharpened).
+
+   An ISO is flagged when, compared with the camera's cleanest ISO, the 4×4 ratio rises by
+   at least 0.10 **and** the mean correlation by at least 0.02. Such ISOs get a warning and
+   a † in the table; their gain, read noise and DR are biased (smoothing lowers the
+   measured noise). If even the cleanest ISO has a 4×4 ratio above 1.15 or below 0.90, the
+   camera gets a warning that its raw data are processed at every ISO.
 
 ## Sensor-format modules (`sensor_formats\`)
 
@@ -275,5 +289,5 @@ frame) and optionally `saturation(metas, brightest_frame)`; see the docstring in
   border.
 * Cameras that clip at black (some Nikons): patches with many pixels at the floor are
   excluded automatically.
-* Raw files with heavy in-camera noise reduction at high ISO will report optimistic numbers.
-  That's a property of the file, not the script.
+* Raw files with in-camera noise reduction report optimistic numbers. That's a property of
+  the file, not the script; such ISOs are flagged (step 8), not corrected.
