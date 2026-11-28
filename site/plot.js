@@ -85,7 +85,7 @@ function sprite(color, marker, size, alpha) {
   return c;
 }
 
-/* "×" point marker of diameter ~ms, with a surface-coloured halo so it reads on top of the line */
+/* "×" point marker of diameter ~ms, with a surface-colored halo so it reads on top of the line */
 function drawCross(g, x, y, ms, color) {
   const r = ms / 2 + 0.5;
   g.lineCap = "round";

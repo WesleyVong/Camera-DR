@@ -15,9 +15,9 @@ class AnalysisError(RuntimeError):
 class RawFrame:
     meta: object                    # dr_analysis.FrameMeta
     raw: np.ndarray                 # visible raw data (uint16): H x W, or H x W x layers
-    pattern: np.ndarray             # n x n CFA pattern of colour indices (1 x 1 if no CFA)
-    colors: list[str]               # name per colour index ('R', 'G', 'B', 'G2', 'layer1'...)
-    black: np.ndarray               # black level per colour index
+    pattern: np.ndarray             # n x n CFA pattern of color indices (1 x 1 if no CFA)
+    colors: list[str]               # name per color index ('R', 'G', 'B', 'G2', 'layer1'...)
+    black: np.ndarray               # black level per color index
     white: int                      # metadata white level
     sensor_px: tuple[int, int]      # (width, height) of the active image in pixels
     flip: int = 0                   # LibRaw orientation code applied on load (0 = none)
@@ -33,7 +33,7 @@ class RawFrame:
         return self.pattern.shape[0]
 
     def planes(self):
-        """Every single-colour plane as (key, colour index, row offset, col offset, step,
+        """Every single-color plane as (key, color index, row offset, col offset, step,
         plane): one per CFA position for a mosaic, one per layer for a layered sensor.
         A plane pixel (y, x) sits at full-resolution (offset + step * index)."""
         if self.layered:
@@ -48,7 +48,7 @@ class RawFrame:
 
 @dataclass
 class Saturation:
-    """Clipping point per colour index, in DN above black (black may differ per frame)."""
+    """Clipping point per color index, in DN above black (black may differ per frame)."""
     level: np.ndarray       # clip level: the saturation used for EDR/PDR
     reject: np.ndarray      # pixels at or above this count as clipped
     source: str             # how it was found (shown in the plot and CSV)
@@ -76,8 +76,8 @@ def soft_clip(hi: RawFrame, lo: RawFrame):
     """Clipping that spreads over a range of values instead of one plateau (Foveon, some
     CCDs at their lowest ISO). Found by comparing the most exposed frame `hi` with the next
     one `lo`: unclipped areas scale with the exposure ratio K, clipped ones don't. Uses
-    4x4-pixel block means of each single-colour plane so noise and sub-pixel movement don't
-    matter. Returns (level, reject) per colour index in DN above black (nan for a colour that doesn't clip), or None if nothing clips."""
+    4x4-pixel block means of each single-color plane so noise and sub-pixel movement don't
+    matter. Returns (level, reject) per color index in DN above black (nan for a color that doesn't clip), or None if nothing clips."""
     nc = len(hi.colors)
     level, reject = np.full(nc, np.nan), np.full(nc, np.nan)
     for (_, ci, _, _, _, pa), (_, _, _, _, _, pb) in zip(hi.planes(), lo.planes()):

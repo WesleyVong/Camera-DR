@@ -3,7 +3,7 @@
 "use strict";
 
 const DATA_ROOT = "data";
-const COLORS = "RGBL";   // patch colour codes; L = monochrome sensor
+const COLORS = "RGBL";   // patch color codes; L = monochrome sensor
 const TEXT_COLS = new Set(["camera_folder", "make", "model", "warnings"]);
 
 /* RFC 4180 CSV -> array of rows (arrays of strings). Handles quoted fields with commas,

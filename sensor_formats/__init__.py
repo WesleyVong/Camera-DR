@@ -6,7 +6,7 @@ HANDLERS; then the named module in this package is imported (only when such a fi
 found) and used instead. A format module provides:
 
     load_raw(meta) -> RawFrame
-        the visible raw data, colour layout, black level and pixel dimensions of one frame
+        the visible raw data, color layout, black level and pixel dimensions of one frame
     handles(path) -> bool                  (optional)
         False if this particular file is ordinary and should go through LibRaw (for an
         extension shared by several sensor types, such as Fujifilm .raf)

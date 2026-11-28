@@ -31,7 +31,7 @@ Output, written into each camera folder:
 |---|---|
 | `dr_results.png` | SNR vs. signal, noise vs. signal, DR vs. ISO, and a summary table |
 | `dr_summary.csv` | One row per ISO: the noise model, DR results, bracket info and checks (columns below) |
-| `dr_patches.csv` | Every patch measurement (one row per frame × patch × colour), enough to refit the noise model or re-plot without reading the RAW files again |
+| `dr_patches.csv` | Every patch measurement (one row per frame × patch × color), enough to refit the noise model or re-plot without reading the RAW files again |
 | `debug\iso_<ISO>_patches.jpg` | Detected chart grid (yellow) and measured patch areas (green). Check these when adding a new camera |
 
 Options:
@@ -44,7 +44,7 @@ Options:
 | `--no-debug` | off | Skip the patch-overlay images |
 
 Errors don't stop the run. An ISO that fails (for example, the chart isn't found) is
-reported and left out of that camera's outputs; the other ISOs are still analysed. A
+reported and left out of that camera's outputs; the other ISOs are still analyzed. A
 camera that fails as a whole (an ISO mismatch, no ISO analysable, or a folder holding only
 TIFFs, which are processed images and not raw data) is reported and skipped. All errors
 are listed again at the end, and the script then exits with code 1.
@@ -73,7 +73,7 @@ Missing values (e.g. a measurement that wasn't possible) are left empty. All sig
 | `n_patch_measurements` | Number of patch measurements used in the fit |
 | `noise_corr_h`, `noise_corr_v`, `noise_bin2_ratio`, `noise_bin4_ratio` | Spatial structure of the temporal noise (see *How it works*, step 8) |
 | `noise_reduction` | 1 if noise reduction was detected at this ISO |
-| `gain_<colour>_e_per_dn` | Gain fitted separately for each colour channel |
+| `gain_<color>_e_per_dn` | Gain fitted separately for each color channel |
 | `warnings` | Warnings for this ISO, separated by ` \| ` |
 
 **`dr_patches.csv`**: `iso`, `file`, `exposure_time_s`, `f_number`, `rel_ev_exif`,
@@ -116,12 +116,12 @@ GitHub Pages or on localhost.
 The page must be served over http; opening `index.html` as a file shows an error explaining this.
 `samples\` is in `.gitignore`. The page has two views:
 
-* **Camera**: the same charts and table as `dr_results.png`. You can toggle ISOs and colour
+* **Camera**: the same charts and table as `dr_results.png`. You can toggle ISOs and color
   channels, hover a patch to see its frame, patch number, signal and SNR, and click a table row to
   show only that ISO. Links lead to the CSVs, and to `dr_results.png` and the debug overlays when
   they're available: always in `serve.py` live mode, online only if published with `--png` / `--debug`.
 * **Compare**: up to 8 cameras. Shows DR vs. ISO (EDR solid, PDR dashed), read noise and full well
-  vs. ISO, and SNR curves at one ISO. SNR can be per pixel or normalised to the CoC, against
+  vs. ISO, and SNR curves at one ISO. SNR can be per pixel or normalized to the CoC, against
   EV or electrons. A side-by-side table follows.
 
 In every chart: scroll to zoom (scroll over an axis to zoom only that axis), drag to pan,
@@ -201,7 +201,7 @@ includes a ready-to-fill table listing that folder's files. Format:
 ## Capture procedure
 
 1. Tripod, chart in focus or slightly defocused (defocus hides the monitor pixel grid), the
-   **chart covering the image centre**, and the **white border visible on all four sides** of
+   **chart covering the image center**, and the **white border visible on all four sides** of
    the grid. The border may run off the edge of the frame. Any sensor aspect ratio works, and
    whatever surrounds the monitor (desk, cables) doesn't matter.
 2. Show `DR_Flat.jpg` full screen and set the exposure so it meters 0 EV.
@@ -213,7 +213,7 @@ includes a ready-to-fill table listing that folder's files. Format:
 
 1. **Orientation.** Raw data is rotated into the orientation the camera recorded (LibRaw's
    flip flag), since some cameras store the sensor in portrait. This only moves pixels; the
-   colour pattern is rotated with it. All frames of an ISO must carry the same flag. Patches are numbered as on `DR_Grid.jpg`: patch 0 is the
+   color pattern is rotated with it. All frames of an ISO must carry the same flag. Patches are numbered as on `DR_Grid.jpg`: patch 0 is the
    darkest and numbering follows reading order. The numbering is corrected automatically if
    the chart appears upside down.
 2. **Chart detection.** Uses the median-exposure frame of each ISO. Scan lines start inside
@@ -226,7 +226,7 @@ includes a ready-to-fill table listing that folder's files. Format:
    the 11×7 grid is mapped with a Coons patch. Interior row and column boundaries are then
    refined from the image. Patch boxes are taken directly in raw coordinates; the image is
    never resampled.
-3. **Patch statistics.** Measured per CFA colour on the un-demosaiced raw data, black level
+3. **Patch statistics.** Measured per CFA color on the un-demosaiced raw data, black level
    (from the file, via LibRaw) subtracted. A fitted plane is removed from each patch
    (vignetting, screen falloff) and hot pixels are clipped. Patches with any pixel at the
    clipping point are dropped. Formats that need special handling go through a sensor-format
@@ -235,15 +235,15 @@ includes a ready-to-fill table listing that folder's files. Format:
    clipping plateau (a raw value far more common than most, with almost nothing above it;
    histogram spikes further down are not taken for clipping), otherwise the metadata white
    level. A sensor-format module can supply its own level; the plateau still wins if the
-   data clip lower. With several colours, the lowest clip point is used.
-5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colours pooled.
+   data clip lower. With several colors, the lowest clip point is used.
+5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colors pooled.
    All photosites share one gain, and the pink chart puts R/B and G at different levels,
    which widens the coverage. Per-channel gains are also fitted, with a warning if they
    disagree.
 6. **Dynamic range.**
    * **Engineering DR** = `log2(saturation / read noise)`, where SNR = 1.
    * **Photographic DR** (Bill Claff / photonstophotos.net) = `log2(saturation / S₂₀)`, where
-     S₂₀ is the signal at which SNR **normalised to a circle of confusion of diagonal/1442**
+     S₂₀ is the signal at which SNR **normalized to a circle of confusion of diagonal/1442**
      reaches 20. Per pixel that is SNR = 20 · 1442 / diagonal_px (2.52 for a 61 MP sensor).
      This makes cameras of different resolutions comparable.
 7. **Bracket checks.**
@@ -256,8 +256,8 @@ includes a ready-to-fill table listing that folder's files. Format:
      A warning appears above 10%.
 8. **Noise-reduction check.** The same bracket-pair differences contain only temporal
    noise, which is independent from pixel to pixel in untouched raw data. In every patch
-   (one colour plane, minus a fitted plane) the script measures:
-   * *neighbour correlation*, horizontal and vertical (0 for raw noise);
+   (one color plane, minus a fitted plane) the script measures:
+   * *neighbor correlation*, horizontal and vertical (0 for raw noise);
    * *binning ratio* `k² · var(k×k block means) / var(pixels)` for k = 2 and 4 (1 for raw
      noise; above 1 when the noise is smoothed, below 1 when it is sharpened).
 
@@ -272,7 +272,7 @@ includes a ready-to-fill table listing that folder's files. Format:
 Most RAW formats are read through LibRaw. A format whose LibRaw data is incomplete or wrong
 gets a module in `sensor_formats\`, listed by extension in `HANDLERS` in
 `sensor_formats\__init__.py`. The module is imported only when a file with that extension
-is found. It provides `load_raw(meta)` (raw data, colour layout, black level and pixel
+is found. It provides `load_raw(meta)` (raw data, color layout, black level and pixel
 dimensions of one frame), and optionally `handles(path)` (to pass ordinary files with a
 shared extension back to LibRaw) and `saturation(metas, brightest_frame)`; see the
 docstring in `__init__.py`. To support another unusual format, add a module and its
@@ -281,7 +281,7 @@ extensions there.
 | Module | Formats | What it does |
 |---|---|---|
 | `x3f.py` | Sigma `.X3F` (Foveon) | Each pixel has three stacked photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`) at the true per-layer resolution. LibRaw's black and white levels for these files are fixed per-model guesses, but the black offset changes from shot to shot. The module decodes the file's CAMF calibration block (a port of the [Kalpanika x3f tools](https://github.com/Kalpanika/x3f)) and, like Sigma's converter, measures the black level in every frame on the dark-shielded areas the camera declares (the mean of each area, then the median over the areas, so one deviating area can't shift it). The clipping level comes from the same block (`SaturationLevel`, `RawSaturationLevel` or `ImageDepth`, depending on the model). Foveon data clip softly (clipped pixels spread over a range of values), so the brightest frame is also compared with the next one; where the data stop scaling with exposure below the declared level, that lower level is used. |
-| `superccd.py` | Fujifilm SuperCCD `.RAF` (S3 Pro, IS Pro, …); other `.RAF` files go through LibRaw | The photosites sit on a 45°-rotated grid. LibRaw stores them as rows of that grid, already upright but sampled twice as densely across as down, and its "visible" area is sized for the rendered image, which cuts off part of every row. The module measures the full stored area with LibRaw's colour pattern, and reports the sensor as the equivalent square-pixel image (same photosite count) for the photographic-DR circle of confusion. Where the data clip softly below the white level (the IS Pro at ISO 100), that level is used. Only the stored layout seen on the IS Pro is supported; the other one raises an error. |
+| `superccd.py` | Fujifilm SuperCCD `.RAF` (S3 Pro, IS Pro, …); other `.RAF` files go through LibRaw | The photosites sit on a 45°-rotated grid. LibRaw stores them as rows of that grid, already upright but sampled twice as densely across as down, and its "visible" area is sized for the rendered image, which cuts off part of every row. The module measures the full stored area with LibRaw's color pattern, and reports the sensor as the equivalent square-pixel image (same photosite count) for the photographic-DR circle of confusion. Where the data clip softly below the white level (the IS Pro at ISO 100), that level is used. Only the stored layout seen on the IS Pro is supported; the other one raises an error. |
 
 ## Notes / limitations
 

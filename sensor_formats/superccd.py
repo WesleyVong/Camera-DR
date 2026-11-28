@@ -9,8 +9,8 @@ part of the sensor (on the IS Pro, the right sixth of every row).
 In the stored rows (fuji_layout 0) each raw row is one row of photosites of the final
 image and each raw column half a photosite across, with odd columns offset by half a row.
 So the stored array is already upright, only stretched 2:1 horizontally; patch geometry,
-per-colour planes and noise statistics can be measured on it directly. This module
-returns that full stored area with LibRaw's colour pattern, and reports the sensor size
+per-color planes and noise statistics can be measured on it directly. This module
+returns that full stored area with LibRaw's color pattern, and reports the sensor size
 as the equivalent square-pixel image (width / sqrt 2 by height * sqrt 2, the same
 photosite count) so the photographic-DR circle of confusion is scaled correctly.
 
@@ -56,7 +56,7 @@ def handles(path: Path) -> bool:
 
 
 def load_raw(meta) -> RawFrame:
-    """The full stored photosite area (crop margins from LibRaw), its colour pattern and
+    """The full stored photosite area (crop margins from LibRaw), its color pattern and
     LibRaw's black and white levels."""
     with rawpy.imread(str(meta.path)) as r:
         s = r.sizes
@@ -95,7 +95,7 @@ def saturation(metas, hi: RawFrame) -> Saturation | None:
     if soft is None or not (np.nanmin(soft[0]) < 0.98 * np.min(white)):
         return None
     level = np.where(np.isnan(soft[0]), white, soft[0])
-    # a colour that clips lower caps all colours' rejection threshold
+    # a color that clips lower caps all colors' rejection threshold
     reject = np.full_like(level, np.nanmin(soft[1]))
     max_dn = float(max(np.max(p) - hi.black[ci] for _, ci, *_, p in hi.planes()))
     return Saturation(level, reject, "observed soft clipping (below the white level)", max_dn)

@@ -5,7 +5,7 @@
 const SEQ_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
                   "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
 const SERIES_1 = "#2a78d6", SERIES_2 = "#eb6834";
-// Colours for compared cameras, assigned in this fixed order
+// Colors for compared cameras, assigned in this fixed order
 const CAT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const MAX_CMP = CAT.length;
 const MARKER = ["o", "s", "^", "o"];   // R G B L
@@ -123,7 +123,7 @@ function renderCamera(keepView) {
   const isos = rows.map((r) => r.iso);
   const colors = isoColors(n);
   const colorOf = Object.fromEntries(isos.map((iso, k) => [iso, colors[k]]));
-  const labelled = new Set(many ? isos.filter((i) => fullStop(i)).concat([isos[0], isos[n - 1]]) : isos);
+  const labeled = new Set(many ? isos.filter((i) => fullStop(i)).concat([isos[0], isos[n - 1]]) : isos);
   const r0 = rows[0];
   const P = patchStore[cam.id];
 
@@ -217,14 +217,14 @@ function renderCamera(keepView) {
   const nr = rows.map(isNR);
   const lo = Math.min(...pdr.filter(isFinite)), hi = Math.max(...edr.filter(isFinite));
   plots.dr.setOpts({
-    xTicks: isos, xTickFmt: (v) => (labelled.has(v) ? String(v) : ""),
+    xTicks: isos, xTickFmt: (v) => (labeled.has(v) ? String(v) : ""),
     home: { y: [Math.max(0, Math.floor(lo) - 1.5), Math.ceil(hi) + 1] },
-    xLabel: "ISO" + (many ? "   (all measured ISOs ticked; full stops labelled)" : ""),
+    xLabel: "ISO" + (many ? "   (all measured ISOs ticked; full stops labeled)" : ""),
   });
   const ms = many ? 6 : 8;
   const labels = [];
   isos.forEach((iso, i) => {
-    if (!labelled.has(iso)) return;
+    if (!labeled.has(iso)) return;
     if (isFinite(edr[i])) labels.push({ x: iso, y: edr[i], text: edr[i].toFixed(1), dy: -13 });
     if (isFinite(pdr[i])) labels.push({ x: iso, y: pdr[i], text: pdr[i].toFixed(1), dy: 15 });
   });
@@ -358,8 +358,8 @@ function renderCompare(keepView) {
   if (state.cmpIso == null || !isoSet.has(state.cmpIso)) state.cmpIso = isoSet.has(100) ? 100 : allIsos[0];
   $("#cmp-iso").innerHTML = allIsos.map((i) => `<option ${i === state.cmpIso ? "selected" : ""}>${i}</option>`).join("");
 
-  const labelled = new Set(allIsos.length > 12 ? allIsos.filter(fullStop).concat([allIsos[0], allIsos[allIsos.length - 1]]) : allIsos);
-  const xOpts = { xTicks: allIsos, xTickFmt: (v) => (labelled.has(v) ? String(v) : "") };
+  const labeled = new Set(allIsos.length > 12 ? allIsos.filter(fullStop).concat([allIsos[0], allIsos[allIsos.length - 1]]) : allIsos);
+  const xOpts = { xTicks: allIsos, xTickFmt: (v) => (labeled.has(v) ? String(v) : "") };
 
   // DR vs ISO
   const layers = [];
@@ -410,7 +410,7 @@ function renderCmpSnr(keepView) {
   plots.csnr.setOpts({
     xLog: inE,
     xLabel: inE ? "Signal (electrons per pixel)" : "Signal relative to saturation (EV)",
-    yLabel: coc ? `SNR normalised to CoC (diag/1442)` : "Per-pixel SNR",
+    yLabel: coc ? `SNR normalized to CoC (diag/1442)` : "Per-pixel SNR",
     home: inE ? { y: [coc ? 1 : 0.1, null] } : { x: [-18, 0.3], y: [coc ? 1 : 0.1, null] },
   });
   const layers = [], pts = [];
@@ -475,7 +475,7 @@ function renderCmpTable() {
   const t = $("#cmp-table");
   t.innerHTML = `<thead><tr>${head.map((h, i) => `<th class="${i < 2 ? "l" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
   t.querySelectorAll("tbody tr").forEach((tr) => (tr.onclick = () => { setMode("camera"); selectCamera(tr.dataset.id); writeHash(); }));
-  $("#cmp-notes").innerHTML = sel.length ? "EDR/PDR use the same definitions as the camera view. PDR is normalised to a CoC of diagonal/1442, so sensors of different resolution compare directly; per-pixel SNR does not."
+  $("#cmp-notes").innerHTML = sel.length ? "EDR/PDR use the same definitions as the camera view. PDR is normalized to a CoC of diagonal/1442, so sensors of different resolution compare directly; per-pixel SNR does not."
     : "Select cameras above to compare them.";
 }
 

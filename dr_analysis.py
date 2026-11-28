@@ -10,13 +10,13 @@ For every ISO the script
      folder's exposure.md) and checks the ISO against the folder name (fails on mismatch),
   2. computes the bracket (relative EV) from shutter speed and aperture,
   3. finds the 11 x 7 patch grid on the reference (median-exposure) frame,
-  4. measures mean signal and noise of every patch, per CFA colour (or Foveon layer), in
+  4. measures mean signal and noise of every patch, per CFA color (or Foveon layer), in
      every frame directly on the un-demosaiced raw data (no resampling, no white balance),
   5. fits the sensor noise model  var(S) = read^2 + S/gain + (prnu*S)^2  (all in DN),
   6. derives
        Engineering DR  = log2(saturation / read_noise)                 (SNR = 1 floor)
        Photographic DR = log2(saturation / S20)  where S20 is the signal at which the
-                         SNR, normalised to a circle of confusion of diagonal/1442
+                         SNR, normalized to a circle of confusion of diagonal/1442
                          (Bill Claff / photonstophotos.net definition), equals 20.
 
 Nothing camera-specific is hard-coded: black level, white level, CFA layout and sensor
@@ -70,12 +70,12 @@ EXPOSURE_SHEET = "exposure.md"   # per-folder exposure table for files without m
 GRID_COLS = 11          # DR_Grid.jpg layout
 GRID_ROWS = 7
 COC_DIVISOR = 1442      # Claff: CoC 0.030 mm on a 43.27 mm full-frame diagonal, scaled with
-                        # sensor size -> CoC = diagonal / 1442 (resolution-normalised)
+                        # sensor size -> CoC = diagonal / 1442 (resolution-normalized)
 PDR_SNR = 20.0          # Claff: photographic DR low end is SNR 20 at the CoC
 DETECT_WIDTH = 1600     # working width of the chart-detection image
-EV_STEP = 1 / 3         # camera exposure-scale step used to de-nominalise EXIF (--ev-step)
+EV_STEP = 1 / 3         # camera exposure-scale step used to de-nominalize EXIF (--ev-step)
 
-# Plot styling; the sequential blue ramp colours ISOs in order
+# Plot styling; the sequential blue ramp colors ISOs in order
 SEQ_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
             "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"]
 SERIES_1, SERIES_2 = "#2a78d6", "#eb6834"
@@ -340,7 +340,7 @@ def load_raw(meta: FrameMeta) -> RawFrame:
     """Load the visible raw data, rotated into the orientation the camera recorded.
     Formats with a module in sensor_formats/ are loaded by it; everything else through
     LibRaw. Rotating only re-indexes pixels, so the noise statistics are untouched; the
-    CFA pattern is taken from LibRaw's per-pixel colour map after the same rotation."""
+    CFA pattern is taken from LibRaw's per-pixel color map after the same rotation."""
     handler = handler_for(meta.path)
     if handler is not None:
         frame = handler.load_raw(meta)
@@ -361,7 +361,7 @@ def load_raw(meta: FrameMeta) -> RawFrame:
             n = np.array(pattern).shape[0]
             pattern = np.array(apply_flip(r.raw_colors_visible, flip)[:n, :n])
             desc = r.color_desc.decode()
-        # Name colour indices; duplicates (e.g. second G in RGBG) become 'G2'
+        # Name color indices; duplicates (e.g. second G in RGBG) become 'G2'
         colors, seen = [], {}
         for ch in desc:
             seen[ch] = seen.get(ch, 0) + 1
@@ -376,8 +376,8 @@ def load_raw(meta: FrameMeta) -> RawFrame:
 
 
 def base_color(name: str) -> str:
-    """'G2' -> 'G' (the second green of an RGBG mosaic is the same colour); Foveon
-    'layer1'..'layer3' are distinct colours and stay as they are."""
+    """'G2' -> 'G' (the second green of an RGBG mosaic is the same color); Foveon
+    'layer1'..'layer3' are distinct colors and stay as they are."""
     return re.sub(r"^([A-Z])\d+$", r"\1", name)
 
 
@@ -510,7 +510,7 @@ def _border_index(prof: np.ndarray) -> float:
 
 def _outward_scan(L, positions, start, side):
     """Border position (image coordinate) on each scan line, walking outward from `start`
-    (x for left/right, y for top/bottom) towards `side`."""
+    (x for left/right, y for top/bottom) toward `side`."""
     h, w = L.shape
     s0 = int(round(start))
     out = []
@@ -573,7 +573,7 @@ def find_chart(det: np.ndarray):
 
     Edges are found by walking outward from inside the chart (see _border_index), so the
     sensor's aspect ratio and whatever surrounds the monitor don't matter; the chart only
-    has to cover the image centre. A rough pass along lines near the centre gives the
+    has to cover the image center. A rough pass along lines near the center gives the
     chart's extent; pass 1 then scans the central 60% of each side and fits straight lines;
     pass 2 rescans the full side near that line and fits robust quadratics to follow lens
     distortion. Steps are judged by their size in stops, not their steepness, so a
@@ -584,7 +584,7 @@ def find_chart(det: np.ndarray):
         raise AnalysisError("Reference frame is black; cannot locate the chart.")
     L = np.log2(np.maximum(cv2.GaussianBlur(det, (0, 0), 1.5), hi * 1e-4))
 
-    # Rough extent: lines through (and just around) the image centre
+    # Rough extent: lines through (and just around) the image center
     cx, cy = w / 2, h / 2
     near_y = cy + np.linspace(-0.06, 0.06, 9) * h
     near_x = cx + np.linspace(-0.06, 0.06, 9) * w
@@ -595,7 +595,7 @@ def find_chart(det: np.ndarray):
         if np.isfinite(hits).sum() < 3:
             raise AnalysisError(
                 f"Could not find the {side} edge of the chart. The chart must cover the "
-                "image centre, with the white border visible on all four sides of the grid.")
+                "image center, with the white border visible on all four sides of the grid.")
         rough[side] = float(np.nanmedian(hits))
     x0, x1, y0, y1 = rough["left"], rough["right"], rough["top"], rough["bottom"]
     ccx, ccy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -750,12 +750,12 @@ def _detrended_var(block: np.ndarray) -> tuple[float, float, int]:
 
 
 def measure_frame(fr: RawFrame, grid: ChartGrid, fidx: int, sat: Saturation):
-    """Per-patch, per-colour mean and noise. Also returns the black-subtracted pixel blocks
+    """Per-patch, per-color mean and noise. Also returns the black-subtracted pixel blocks
     {(row, col, *plane key): float32} of unclipped patches for the bracket-pair check."""
     out = []
     blocks = {}
     plane_min = {}
-    # clipping threshold per colour in this frame's raw values (black can vary per frame)
+    # clipping threshold per color in this frame's raw values (black can vary per frame)
     clip_raw = fr.black + sat.reject
     for (r, c), (x0, x1, y0, y1) in grid.boxes.items():
         per_color: dict[str, list] = {}
@@ -832,8 +832,8 @@ def _plane_residual(block: np.ndarray) -> np.ndarray:
 
 def noise_texture(prev: dict, cur: dict, step: float) -> list[tuple]:
     """Spatial structure of the temporal noise, from D = cur - K*prev in every shared patch
-    block (one colour plane each). Raw noise is independent from pixel to pixel; noise
-    reduction smooths it (neighbours correlate, binned noise falls slower than 1/k^2),
+    block (one color plane each). Raw noise is independent from pixel to pixel; noise
+    reduction smooths it (neighbors correlate, binned noise falls slower than 1/k^2),
     sharpening or remosaicing anti-correlates it. Per block returns
     (mean signal, corr horizontal, corr vertical, binning ratio 2x2, binning ratio 4x4),
     with binning ratio = k^2 var(k x k block means) / var(pixels): 1 for white noise."""
@@ -859,7 +859,7 @@ def noise_texture(prev: dict, cur: dict, step: float) -> list[tuple]:
     return out
 
 
-def summarise_texture(texture: list[tuple]) -> dict:
+def summarize_texture(texture: list[tuple]) -> dict:
     """Medians of the noise_texture measures over all patch blocks and bracket pairs, plus the
     4x4 binning ratio of the darker and brighter half of the blocks separately (noise
     reduction is often stronger in the shadows). Empty if there are too few blocks."""
@@ -874,9 +874,9 @@ def summarise_texture(texture: list[tuple]) -> dict:
 
 
 # Noise-reduction thresholds. Clean raw noise gives a 4x4 binning ratio of 1.00-1.08 and
-# neighbour correlation below 0.03; in-camera raw NR raises them to ~1.2-1.5 and ~0.05-0.12.
+# neighbor correlation below 0.03; in-camera raw NR raises them to ~1.2-1.5 and ~0.05-0.12.
 NR_BIN4_RISE = 0.10     # rise of the 4x4 binning ratio over the camera's cleanest ISO
-NR_CORR_RISE = 0.02     # rise of the mean neighbour correlation over the cleanest ISO
+NR_CORR_RISE = 0.02     # rise of the mean neighbor correlation over the cleanest ISO
 SMOOTHED_BIN4 = 1.15    # 4x4 ratio at the cleanest ISO above this: smoothed at every ISO
 SHARPENED_BIN4 = 0.90   # ... below this: anti-correlated (sharpened / processed) at every ISO
 
@@ -884,7 +884,7 @@ SHARPENED_BIN4 = 0.90   # ... below this: anti-correlated (sharpened / processed
 def flag_noise_reduction(results: list) -> str:
     """Set IsoResult.nr_flag per ISO, comparing its noise texture with the camera's cleanest
     ISO (lowest 4x4 binning ratio). An ISO is flagged "noise reduction" when both the binning
-    ratio and the neighbour correlation rise past the thresholds. Returns a camera-wide note
+    ratio and the neighbor correlation rise past the thresholds. Returns a camera-wide note
     when even the cleanest ISO is far from white noise (raw data processed at every ISO),
     else ""."""
     tx = [r for r in results if r.texture]
@@ -899,7 +899,7 @@ def flag_noise_reduction(results: list) -> str:
             r.nr_flag = "noise reduction"
             r.warnings.append(
                 f"noise reduction detected: 4x4 binning ratio {r.texture['bin4']:.2f} vs "
-                f"{base_bin4:.2f}, neighbour corr {corr[r.iso]:+.3f} vs {base_corr:+.3f} at the "
+                f"{base_bin4:.2f}, neighbor corr {corr[r.iso]:+.3f} vs {base_corr:+.3f} at the "
                 "cleanest ISO; gain, read noise and DR at this ISO are biased")
     if base_bin4 >= SMOOTHED_BIN4:
         return (f"noise is spatially smoothed at every ISO (4x4 binning ratio >= "
@@ -1050,9 +1050,9 @@ class IsoResult:
     pair_read: float                # bracket-pair (texture-free) cross-check
     pair_gain: float
     warnings: list[str]
-    black: float = float("nan")     # reference frame's black level (DN, median over colours)
+    black: float = float("nan")     # reference frame's black level (DN, median over colors)
     sat_source: str = ""            # how the saturation level was found
-    texture: dict = field(default_factory=dict)   # noise_texture medians (see summarise_texture)
+    texture: dict = field(default_factory=dict)   # noise_texture medians (see summarize_texture)
     nr_flag: str = ""               # noise-reduction verdict, set per camera (flag_noise_reduction)
 
 
@@ -1176,7 +1176,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
 
     res = IsoResult(iso, metas, rel_ev, measured, ref, sat_dn, stats, fit, channel_gain,
                     edr, pdr, edr_measured, read_extrapolated, pair_read, pair_gain, warnings,
-                    black, sat.source, summarise_texture(texture))
+                    black, sat.source, summarize_texture(texture))
     print(f"         {len(stats)} patch measurements | read {fit.read_noise:.2f} DN | "
           f"gain {fit.gain_e_per_dn:.3f} e-/DN | sat {sat_dn:.0f} DN | "
           f"EDR {edr:.2f} EV | PDR {pdr:.2f} EV")
@@ -1184,7 +1184,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
           f"pair check: read {pair_read:.2f} DN, gain {pair_gain:.3f} e-/DN")
     tx = res.texture
     if tx:
-        print(f"         noise texture: neighbour corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
+        print(f"         noise texture: neighbor corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
               f"(h / v), binning ratio {tx['bin2']:.2f} (2x2) / {tx['bin4']:.2f} (4x4)")
     for w in warnings:
         print(f"         WARNING: {w}")
@@ -1259,7 +1259,7 @@ def _full_stop(iso: int) -> bool:
 def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     """Figure that scales with the number of ISOs: two noise panels, a full-width DR-vs-ISO
     panel, and a full-width table that grows one row per ISO. With more than 10 ISOs the
-    per-series legends become a single ISO colour bar and only full-stop ISOs are labelled."""
+    per-series legends become a single ISO color bar and only full-stop ISOs are labeled."""
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import BoundaryNorm, ListedColormap
 
@@ -1272,7 +1272,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     colors = _iso_colors(n)
     markers = {"R": "o", "G": "s", "B": "^", "L": "o"}
     isos = np.array([r.iso for r in results])
-    labelled = {i for i in isos if _full_stop(i)} | {isos[0], isos[-1]} if many else set(isos)
+    labeled = {i for i in isos if _full_stop(i)} | {isos[0], isos[-1]} if many else set(isos)
 
     # Heights in inches: header, noise panels, DR panel, table (grows per ISO), notes
     row_in = 0.27
@@ -1339,13 +1339,13 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
                        color=INK, fontsize=11, loc="left")
 
     if many:
-        # one ordered colour bar instead of two 20+ entry legends
+        # one ordered color bar instead of two 20+ entry legends
         sm = ScalarMappable(norm=BoundaryNorm(np.arange(n + 1) - 0.5, n),
                             cmap=ListedColormap(colors))
         p = ax_noise.get_position()
         cax = fig.add_axes([p.x1 + 0.008, p.y0, 0.011, p.height])
         cb = fig.colorbar(sm, cax=cax)
-        idx = [k for k, i in enumerate(isos) if i in labelled]
+        idx = [k for k, i in enumerate(isos) if i in labeled]
         cb.set_ticks(idx)
         cb.set_ticklabels([str(isos[k]) for k in idx])
         cb.ax.tick_params(labelsize=8.5, colors=MUTED, labelcolor=INK_2, length=0)
@@ -1364,7 +1364,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     ax_dr.plot(isos, pdr, color=SERIES_2, lw=2, marker="o", ms=ms, label="Photographic DR",
                mec=SURFACE, mew=1.5)
     for x, ye, yp in zip(isos, edr, pdr):
-        if x not in labelled:
+        if x not in labeled:
             continue
         ax_dr.annotate(f"{ye:.1f}", (x, ye), textcoords="offset points", xytext=(0, 9),
                        ha="center", fontsize=8.5, color=INK_2)
@@ -1372,11 +1372,11 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
                        ha="center", fontsize=8.5, color=INK_2)
     ax_dr.set_xscale("log", base=2)
     ax_dr.set_xticks(isos)
-    ax_dr.set_xticklabels([str(i) if i in labelled else "" for i in isos])
+    ax_dr.set_xticklabels([str(i) if i in labeled else "" for i in isos])
     ax_dr.minorticks_off()
     lo = np.nanmin(pdr) if np.isfinite(pdr).any() else 0
     ax_dr.set_ylim(max(0, math.floor(lo) - 1.5), math.ceil(np.nanmax(edr)) + 1)
-    ax_dr.set_xlabel("ISO" + ("   (all measured ISOs ticked; full stops labelled — every value "
+    ax_dr.set_xlabel("ISO" + ("   (all measured ISOs ticked; full stops labeled — every value "
                               "is in the table below and dr_summary.csv)" if many else ""),
                      color=INK_2)
     ax_dr.set_ylabel("Dynamic range (EV)", color=INK_2)
@@ -1426,7 +1426,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
          if len({r.sat_source for r in results}) == 1
          else "Saturation differs by ISO; values and how each was found: dr_summary.csv"),
         "EDR = log2(saturation / read noise).  PDR = log2(saturation / signal at PDR floor).  "
-        "Noise model: σ² = read² + S/gain + (PRNU·S)², all colour channels pooled.",
+        "Noise model: σ² = read² + S/gain + (PRNU·S)², all color channels pooled.",
         "Pair check: temporal-only fit from adjacent brackets (frame_j − k·frame_i cancels "
         "chart texture & PRNU); % difference vs. main fit.",
         "Data: dr_summary.csv (per ISO) and dr_patches.csv (every patch measurement) in this "
@@ -1540,8 +1540,8 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
 
 
 def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
-    """Analyse one camera folder. An ISO that fails is reported, added to `errors` and left
-    out of the outputs. Raises AnalysisError if the camera can't be analysed at all."""
+    """Analyze one camera folder. An ISO that fails is reported, added to `errors` and left
+    out of the outputs. Raises AnalysisError if the camera can't be analyzed at all."""
     print(f"\n=== {camera_dir} ===")
     groups = discover(camera_dir)
     debug_dir = camera_dir / "debug" if debug else None
@@ -1556,7 +1556,7 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
             sys.stdout.flush()
             print(f"         ERROR: ISO {iso} skipped: {e}", file=sys.stderr)
     if not results:
-        raise AnalysisError("no ISO could be analysed:\n  " + "\n  ".join(failed))
+        raise AnalysisError("no ISO could be analyzed:\n  " + "\n  ".join(failed))
     camera_note = flag_noise_reduction(results)
     nr = [r.iso for r in results if r.nr_flag]
     if nr:

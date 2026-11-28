@@ -8,7 +8,7 @@ is measured in every frame on the dark-shielded areas the camera declares in the
 CAMF calibration block, and the clipping level is read from the same block.
 
 CAMF decoding is a port of x3f_io.c / x3f_meta.c / x3f_process.c from
-https://github.com/Kalpanika/x3f (BSD licence, Roland and Erik Karlsson).
+https://github.com/Kalpanika/x3f (BSD license, Roland and Erik Karlsson).
 """
 
 from __future__ import annotations
