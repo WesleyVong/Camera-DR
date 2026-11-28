@@ -3,8 +3,9 @@
 `dr_analysis.py` measures the **engineering** and **photographic dynamic range** of a camera
 from bracketed RAW photos of `DR_Grid.jpg` displayed on a monitor. Nothing camera-specific
 is hard-coded: black level, white level, CFA layout and sensor resolution come from each RAW
-file (via rawpy/LibRaw), ISO / shutter / aperture from EXIF (or from an `exposure.md` for
-cameras that don't record them). Every RAW format LibRaw can decode is picked up.
+file (via rawpy/LibRaw), and ISO, shutter and aperture from its metadata (or from an
+`exposure.md` for cameras that don't record them). Every RAW format LibRaw can decode is
+picked up.
 
 ## Setup (once)
 
@@ -132,8 +133,8 @@ Copy the RAW files straight into the camera folder, then:
 
 * Each RAW goes into the folder named after the ISO in its metadata. An existing folder like `ISO100` is reused.
 * Files with the same name and a different extension (JPEG, `.xmp`) move with their RAW.
-* Nothing is overwritten. Files without an ISO in their metadata (e.g. Minolta RD-175 `.MDC`)
-  stay where they are and are listed. Sort those by hand and add an `exposure.md`.
+* Nothing is overwritten. Files without an ISO in their metadata stay where they are and
+  are listed. Sort those by hand and add an `exposure.md`.
 * `--fix` also moves RAWs that are already in the wrong ISO folder.
 * The summary flags any ISO whose frame count differs from the rest (an incomplete bracket).
 
@@ -156,8 +157,8 @@ samples/
   Move the file(s) to the correct ISO folder and re-run.
   ```
 * The bracket can be any number of frames and any spacing. Relative exposure is computed
-  per frame from EXIF as `log2(t / N²)`, so shutter and aperture differences are both
-  counted. The median exposure is 0 EV.
+  per frame as `log2(t / N²)`, so shutter and aperture differences are both counted. The
+  median exposure is 0 EV.
 
 ## Exposure metadata
 
@@ -165,8 +166,8 @@ ISO, shutter speed and aperture are read per file, in this order:
 
 1. **EXIF** in the RAW file.
 2. **LibRaw's own parser**, which reads some maker formats EXIF readers don't.
-3. **`exposure.md`** in the file's ISO folder, for anything still missing. Old cameras such
-   as the Minolta RD-175 record no exposure data at all.
+3. **`exposure.md`** in the file's ISO folder, for anything still missing. Some older
+   cameras record no exposure data at all.
 
 If a value is missing and the folder has no `exposure.md`, **the run stops**. The error message
 includes a ready-to-fill table listing that folder's files. Format:
@@ -205,9 +206,8 @@ includes a ready-to-fill table listing that folder's files. Format:
 ## How it works
 
 1. **Orientation.** Raw data is rotated into the orientation the camera recorded (LibRaw's
-   flip flag). Some backs, such as the Leaf Aptus, store the sensor in portrait and flag a 90°
-   rotation. This only moves pixels; the colour pattern is rotated with it. All frames of an
-   ISO must carry the same flag. Patches are numbered as on `DR_Grid.jpg`: patch 0 is the
+   flip flag), since some cameras store the sensor in portrait. This only moves pixels; the
+   colour pattern is rotated with it. All frames of an ISO must carry the same flag. Patches are numbered as on `DR_Grid.jpg`: patch 0 is the
    darkest and numbering follows reading order. The numbering is corrected automatically if
    the chart appears upside down.
 2. **Chart detection.** Uses the median-exposure frame of each ISO. Scan lines start inside
@@ -217,29 +217,27 @@ includes a ready-to-fill table listing that folder's files. Format:
    thing on the monitor. Row-to-row steps inside the chart are always followed by further
    rises, so they are skipped. Steps are judged by size, not steepness (minimum 0.3 EV), so
    defocused charts work. Edges are fitted with quadratics so lens distortion is followed, and
-   the 11×7 grid is mapped with a Coons patch. Interior row and column boundaries are then refined from the image. Patch
-   boxes are taken directly in raw coordinates; the image is never resampled.
+   the 11×7 grid is mapped with a Coons patch. Interior row and column boundaries are then
+   refined from the image. Patch boxes are taken directly in raw coordinates; the image is
+   never resampled.
 3. **Patch statistics.** Measured per CFA colour on the un-demosaiced raw data, black level
    subtracted. Foveon sensors (Sigma `.X3F`) have no CFA: every pixel has three stacked
-   photodiodes, and each layer is measured as its own channel (`layer1`–`layer3`, in
-   LibRaw's order), at the true per-layer resolution (2651×1767 on the SD14, not the
-   marketed 14 MP). A fitted plane is removed from each patch (vignetting, screen falloff)
-   and hot pixels are clipped. Patches with any pixel at the clipping point are dropped.
+   photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`, in
+   LibRaw's order) at the true per-layer resolution. A fitted plane is removed from each
+   patch (vignetting, screen falloff) and hot pixels are clipped. Patches with any pixel at
+   the clipping point are dropped.
    * **Black level.** Taken from the file (LibRaw), except where the sensor's masked border
-     (optical black) is present and really looks like black: dark, uniform and noisy. Then
-     it is measured there, per frame and per colour. Most cameras' borders hold image data
-     or padding and are ignored. The Sigma SD14 reports 15 DN, while its border shows
-     66–4448 DN, changing from frame to frame.
+     looks like genuine optical black: dark, uniform and noisy. Then it is measured there,
+     per frame and per colour. Borders holding image data or padding are ignored.
 4. **Saturation.** Found from the brightest frame of each ISO, in DN above black:
-   * a clipping plateau, meaning a raw value far more common than most, with almost nothing
-     above it (most cameras). Histogram spikes lower down, as in processed DNGs such as the
-     iPhone's, are not taken for clipping;
-   * otherwise, soft clipping, where clipped pixels spread over a range of values (Foveon).
-     It is found by comparing with the next-brightest frame: unclipped areas scale with the
+   * a clipping plateau: a raw value far more common than most, with almost nothing above
+     it (most cameras). Histogram spikes further down are not taken for clipping;
+   * otherwise soft clipping, where clipped pixels spread over a range of values. It is
+     found by comparing with the next-brightest frame: unclipped areas scale with the
      exposure ratio, clipped ones don't;
    * otherwise the metadata white level. If other ISOs of the same camera clip more than 5%
-     below that white level, it is evidently wrong for this camera, and their measured clip
-     point is used instead, with a warning.
+     below it, that white level is wrong, and their measured clip point is used instead,
+     with a warning.
 
    With several colours, the lowest clip point is used.
 5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colours pooled.
@@ -253,7 +251,8 @@ includes a ready-to-fill table listing that folder's files. Format:
      reaches 20. Per pixel that is SNR = 20 · 1442 / diagonal_px (2.52 for a 61 MP sensor).
      This makes cameras of different resolutions comparable.
 7. **Bracket checks.**
-   * *Measured bracket:* exposure steps measured from the patch means, compared with EXIF.
+   * *Measured bracket:* exposure steps measured from the patch means, compared with the
+     metadata.
      A warning appears above 0.35 EV.
    * *Pair check:* `frame_j − k·frame_i` from adjacent brackets cancels everything that
      scales with exposure (chart and monitor texture, PRNU), leaving pure temporal noise.

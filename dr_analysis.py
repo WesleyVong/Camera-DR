@@ -10,18 +10,19 @@ For every ISO the script
      folder's exposure.md) and checks the ISO against the folder name (fails on mismatch),
   2. computes the bracket (relative EV) from shutter speed and aperture,
   3. finds the 11 x 7 patch grid on the reference (median-exposure) frame,
-  4. measures mean signal and noise of every patch, per CFA colour, in every frame
-     directly on the un-demosaiced raw data (no resampling, no white balance),
+  4. measures mean signal and noise of every patch, per CFA colour (or Foveon layer), in
+     every frame directly on the un-demosaiced raw data (no resampling, no white balance),
   5. fits the sensor noise model  var(S) = read^2 + S/gain + (prnu*S)^2  (all in DN),
   6. derives
        Engineering DR  = log2(saturation / read_noise)                 (SNR = 1 floor)
        Photographic DR = log2(saturation / S20)  where S20 is the signal at which the
-                         SNR, normalised to a circle of confusion of diagonal/1440
+                         SNR, normalised to a circle of confusion of diagonal/1442
                          (Bill Claff / photonstophotos.net definition), equals 20.
 
 Nothing camera-specific is hard-coded: black level, white level, CFA layout and sensor
-pixel dimensions are read from each file through rawpy/LibRaw; ISO, shutter and
-aperture from EXIF/LibRaw, or from exposure.md for files that don't record them.
+pixel dimensions come from each file through rawpy/LibRaw (black level from the masked
+sensor border where that is genuine optical black); ISO, shutter and aperture from
+EXIF/LibRaw, or from exposure.md for files that don't record them.
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ PDR_SNR = 20.0          # Claff: photographic DR low end is SNR 20 at the CoC
 DETECT_WIDTH = 1600     # working width of the chart-detection image
 EV_STEP = 1 / 3         # camera exposure-scale step used to de-nominalise EXIF (--ev-step)
 
-# Plot styling (validated reference palette; sequential blue ramp for ordered ISOs)
+# Plot styling; the sequential blue ramp colours ISOs in order
 SEQ_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
             "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"]
 SERIES_1, SERIES_2 = "#2a78d6", "#eb6834"
@@ -330,15 +331,15 @@ def discover(camera_dir: Path) -> dict[int, list[FrameMeta]]:
 @dataclass
 class RawFrame:
     meta: FrameMeta
-    raw: np.ndarray                 # visible raw mosaic (uint16)
-    pattern: np.ndarray             # n x n CFA pattern of colour indices
-    colors: list[str]               # colour name per colour index ('R', 'G', 'B', 'G2'...)
+    raw: np.ndarray                 # visible raw data (uint16): H x W, or H x W x layers
+    pattern: np.ndarray             # n x n CFA pattern of colour indices (1 x 1 if no CFA)
+    colors: list[str]               # name per colour index ('R', 'G', 'B', 'G2', 'layer1'...)
     black: np.ndarray               # black level per colour index
     white: int                      # metadata white level
     sensor_px: tuple[int, int]      # (width, height) of the active image in pixels
     flip: int = 0                   # LibRaw orientation code applied on load (0 = none)
-    libraw_black: np.ndarray | None = None   # LibRaw's black level, when `black` came from
-                                             # the masked border instead
+    libraw_black: np.ndarray | None = None   # LibRaw's value, set when `black` was measured
+                                             # on the masked border and differs from it
 
     @property
     def layered(self) -> bool:
@@ -379,10 +380,9 @@ def apply_flip(a: np.ndarray, flip: int) -> np.ndarray:
 def _optical_black(r, ncol: int, layered: bool) -> np.ndarray | None:
     """Black level per colour index from the sensor's masked border (optical black), or None.
 
-    Only trusted where the border really looks like optical black: dark (not brighter than
-    the darkest image pixels), uniform, noisy and at or above LibRaw's black level. Many
-    cameras fill the border with image data (Sony), constant padding or zeros (iPhone DNG),
-    so most borders are rejected and LibRaw's value is kept."""
+    Many cameras fill the border with image data, padding or zeros, so a border region is
+    only used if it looks like optical black: no brighter than the darkest image pixels,
+    uniform but noisy, and not below LibRaw's black level."""
     s = r.sizes
     t, l = s.top_margin, s.left_margin
     b0, r0 = t + s.height, l + s.width
@@ -424,8 +424,7 @@ def _optical_black(r, ncol: int, layered: bool) -> np.ndarray | None:
 
 
 def load_raw(meta: FrameMeta) -> RawFrame:
-    """Load the visible raw mosaic, rotated into the orientation the camera recorded
-    (some backs, e.g. Leaf, store the sensor in portrait and flag a 90 deg rotation).
+    """Load the visible raw data, rotated into the orientation the camera recorded.
     Rotating only re-indexes pixels, so the noise statistics are untouched; the CFA
     pattern is taken from LibRaw's per-pixel colour map after the same rotation."""
     with rawpy.imread(str(meta.path)) as r:
@@ -578,11 +577,10 @@ def _border_index(prof: np.ndarray) -> float:
     """Index of the chart -> white-border edge on a profile that starts inside the chart
     and runs outward, or nan.
 
-    The white border is the brightest thing on the monitor, so it is the *last* rise into
-    a new brightest level before the first large fall (the bezel), or before the image
-    edge if the border runs off the frame. Rises between chart rows are always followed by
-    further rises, so they are passed over however small the border step is, whatever the
-    sensor's aspect ratio or whatever lies outside the monitor."""
+    The white border is the brightest thing on the monitor, so the edge is the *last* rise
+    to a new brightest level before the first large fall (the bezel) or the end of the
+    profile. Rises between chart rows are always followed by further rises, so they are
+    skipped."""
     q = gaussian_filter1d(np.asarray(prof, float), 2.5)
     steps = _runs(q, EDGE_MIN_STEP)
     first = steps[0][2] if steps else len(q)
@@ -956,8 +954,8 @@ def _clip_plateau(fr: RawFrame) -> float | None:
     vals, counts = np.unique(sub[sub > 0.5 * white], return_counts=True)
     if vals.size:
         big = counts > max(1e-3 * sub.size, 20 * np.median(counts))
-        # a clip is the top of the data: almost nothing above it. This rejects the periodic
-        # histogram spikes of processed DNGs (iPhone) and the peak of soft clipping (Foveon)
+        # a clip is the top of the data: almost nothing above it. This rules out histogram
+        # spikes lower down (processed DNGs) and the peak of soft clipping
         above = (counts.sum() - np.cumsum(counts)) / sub.size
         idx = np.nonzero(big & (above < 5e-3))[0]
         if idx.size:
@@ -966,11 +964,11 @@ def _clip_plateau(fr: RawFrame) -> float | None:
 
 
 def _clip_by_linearity(hi: RawFrame, lo: RawFrame):
-    """Soft clipping (clipped pixels spread over a range of values, e.g. Sigma Foveon):
-    compare the most exposed frame with the next one. Unclipped areas scale with the
-    exposure ratio K, clipped ones don't. Works on 4x4-pixel block means so noise and
-    sub-pixel movement don't matter. Returns (level, reject) per colour index in DN above
-    black, or None if nothing clips."""
+    """Soft clipping (clipped pixels spread over a range of values): compare the most
+    exposed frame with the next one. Unclipped areas scale with the exposure ratio K,
+    clipped ones don't. Uses 4x4-pixel block means so noise and sub-pixel movement don't
+    matter. Returns (level, reject) per colour index in DN above black, or None if nothing
+    clips."""
     nc = len(hi.colors)
     level, reject = np.full(nc, np.nan), np.full(nc, np.nan)
     for (_, ci, _, _, _, pa), (_, _, _, _, _, pb) in zip(hi.planes(), lo.planes()):
@@ -1019,10 +1017,9 @@ def measure_saturation(metas: list[FrameMeta]) -> Saturation:
 
 
 def share_saturation(sats: dict[int, Saturation]) -> dict[int, str]:
-    """ISOs whose brightest frame doesn't clip fall back to the metadata white level. If
-    other ISOs of the same camera clip well below it (>5%), that white level is evidently
-    wrong for this camera (LibRaw guesses it for some formats), so use the clip point those
-    ISOs measured instead. Returns a warning per changed ISO."""
+    """For ISOs that don't clip and so use the metadata white level: if other ISOs of the
+    camera clip more than 5% below it, that white level is wrong, so use their measured
+    clip point instead. Updates `sats`; returns a warning per changed ISO."""
     measured = {i: s for i, s in sats.items() if s.source.startswith("observed")}
     notes = {}
     if not measured:
@@ -1035,8 +1032,8 @@ def share_saturation(sats: dict[int, Saturation]) -> dict[int, str]:
         if s.max_dn > float(np.max(shared)):
             continue                  # this ISO reached above it, so it isn't the clip
         from_isos = ", ".join(str(i) for i in sorted(measured))
-        sats[iso] = Saturation(shared.copy(), shared_rej.copy(), f"clipping measured at ISO {from_isos}",
-                               s.max_dn)
+        sats[iso] = Saturation(shared.copy(), shared_rej.copy(),
+                               f"clipping measured at ISO {from_isos}", s.max_dn)
         notes[iso] = (f"brightest frame doesn't clip and the metadata white level "
                       f"({s.dn:.0f} DN above black) is contradicted by the clipping measured at "
                       f"ISO {from_isos}; using that ({float(np.min(shared)):.0f} DN)")
@@ -1100,7 +1097,7 @@ def fit_noise(s: np.ndarray, v: np.ndarray) -> NoiseFit:
 class IsoResult:
     iso: int
     frames: list[FrameMeta]
-    rel_ev: list[float]             # from EXIF, relative to reference frame
+    rel_ev: list[float]             # from metadata, relative to the reference frame
     measured_ev: list[float]        # from overlapping patches (nan where not measurable)
     ref_index: int
     sat_dn: float
@@ -1114,7 +1111,7 @@ class IsoResult:
     pair_read: float                # bracket-pair (texture-free) cross-check
     pair_gain: float
     warnings: list[str]
-    black: float = float("nan")     # black level (DN, median over CFA channels)
+    black: float = float("nan")     # reference frame's black level (DN, median over colours)
     sat_source: str = ""            # how the saturation level was found
 
 
@@ -1484,7 +1481,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
          if len({r.sat_source for r in results}) == 1
          else "Saturation differs by ISO; values and how each was found: dr_summary.csv"),
         "EDR = log2(saturation / read noise).  PDR = log2(saturation / signal at PDR floor).  "
-        "Noise model: σ² = read² + S/gain + (PRNU·S)², all CFA channels pooled.",
+        "Noise model: σ² = read² + S/gain + (PRNU·S)², all colour channels pooled.",
         "Pair check: temporal-only fit from adjacent brackets (frame_j − k·frame_i cancels "
         "chart texture & PRNU); % difference vs. main fit.",
         "Data: dr_summary.csv (per ISO) and dr_patches.csv (every patch measurement) in this "
@@ -1535,7 +1532,8 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
     cols = ["camera_folder", "make", "model", "iso", "n_frames",
             "bracket_exif_min_ev", "bracket_exif_max_ev",
             "bracket_measured_min_ev", "bracket_measured_max_ev",
-            "black_level_dn", "saturation_dn", "saturation_source", "read_noise_dn", "gain_e_per_dn", "prnu",
+            "black_level_dn", "saturation_dn", "saturation_source", "read_noise_dn",
+            "gain_e_per_dn", "prnu",
             "read_noise_e", "full_well_e",
             "engineering_dr_ev", "photographic_dr_ev", "engineering_dr_measured_ev",
             "pdr_signal_dn", "pdr_snr_per_pixel", "coc_divisor", "sensor_width_px",

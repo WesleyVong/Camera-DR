@@ -5,7 +5,7 @@
 const SEQ_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
                   "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
 const SERIES_1 = "#2a78d6", SERIES_2 = "#eb6834";
-// Categorical slots for comparisons, fixed order (validated reference palette)
+// Colours for compared cameras, assigned in this fixed order
 const CAT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const MAX_CMP = CAT.length;
 const MARKER = ["o", "s", "^", "o"];   // R G B L
