@@ -343,7 +343,9 @@ def load_raw(meta: FrameMeta) -> RawFrame:
     CFA pattern is taken from LibRaw's per-pixel colour map after the same rotation."""
     handler = handler_for(meta.path)
     if handler is not None:
-        return handler.load_raw(meta)
+        frame = handler.load_raw(meta)
+        _PX_CACHE[meta.path] = frame.sensor_px
+        return frame
     with rawpy.imread(str(meta.path)) as r:
         flip = int(r.sizes.flip or 0)
         # always copy: raw_image_visible is a view into LibRaw's buffer, freed on close
@@ -966,10 +968,11 @@ def measure_saturation(metas: list[FrameMeta]) -> Saturation:
     handler = handler_for(metas[-1].path)
     if handler is not None and hasattr(handler, "saturation"):
         sat = handler.saturation(metas, hi)
-        if plateau is not None and plateau.dn < sat.dn:
-            plateau.source += f" (below the {sat.source})"
-            return plateau
-        return sat
+        if sat is not None:
+            if plateau is not None and plateau.dn < sat.dn:
+                plateau.source += f" (below the {sat.source})"
+                return plateau
+            return sat
     if plateau is not None:
         return plateau
     level = hi.white - hi.black
@@ -1192,6 +1195,8 @@ _PX_CACHE: dict[Path, tuple[int, int]] = {}
 
 
 def frames_px(metas: list[FrameMeta]) -> tuple[int, int]:
+    """Active image size (width, height) in pixels: from the format module if one loaded
+    the frame, else LibRaw's crop size."""
     p = metas[0].path
     if p not in _PX_CACHE:
         with rawpy.imread(str(p)) as r:

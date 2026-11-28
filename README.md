@@ -272,13 +272,16 @@ includes a ready-to-fill table listing that folder's files. Format:
 Most RAW formats are read through LibRaw. A format whose LibRaw data is incomplete or wrong
 gets a module in `sensor_formats\`, listed by extension in `HANDLERS` in
 `sensor_formats\__init__.py`. The module is imported only when a file with that extension
-is found. It provides `load_raw(meta)` (raw data, colour layout and black level of one
-frame) and optionally `saturation(metas, brightest_frame)`; see the docstring in
-`__init__.py`. To support another unusual format, add a module and its extensions there.
+is found. It provides `load_raw(meta)` (raw data, colour layout, black level and pixel
+dimensions of one frame), and optionally `handles(path)` (to pass ordinary files with a
+shared extension back to LibRaw) and `saturation(metas, brightest_frame)`; see the
+docstring in `__init__.py`. To support another unusual format, add a module and its
+extensions there.
 
 | Module | Formats | What it does |
 |---|---|---|
 | `x3f.py` | Sigma `.X3F` (Foveon) | Each pixel has three stacked photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`) at the true per-layer resolution. LibRaw's black and white levels for these files are fixed per-model guesses, but the black offset changes from shot to shot. The module decodes the file's CAMF calibration block (a port of the [Kalpanika x3f tools](https://github.com/Kalpanika/x3f)) and, like Sigma's converter, measures the black level in every frame on the dark-shielded areas the camera declares (the mean of each area, then the median over the areas, so one deviating area can't shift it). The clipping level comes from the same block (`SaturationLevel`, `RawSaturationLevel` or `ImageDepth`, depending on the model). Foveon data clip softly (clipped pixels spread over a range of values), so the brightest frame is also compared with the next one; where the data stop scaling with exposure below the declared level, that lower level is used. |
+| `superccd.py` | Fujifilm SuperCCD `.RAF` (S3 Pro, IS Pro, …); other `.RAF` files go through LibRaw | The photosites sit on a 45°-rotated grid. LibRaw stores them as rows of that grid, already upright but sampled twice as densely across as down, and its "visible" area is sized for the rendered image, which cuts off part of every row. The module measures the full stored area with LibRaw's colour pattern, and reports the sensor as the equivalent square-pixel image (same photosite count) for the photographic-DR circle of confusion. Where the data clip softly below the white level (the IS Pro at ISO 100), that level is used. Only the stored layout seen on the IS Pro is supported; the other one raises an error. |
 
 ## Notes / limitations
 

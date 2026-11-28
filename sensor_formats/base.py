@@ -70,3 +70,33 @@ def apply_flip(a: np.ndarray, flip: int) -> np.ndarray:
     if flip & 4:
         a = a.swapaxes(0, 1)            # rows <-> columns; keeps a trailing layer axis
     return a
+
+
+def soft_clip(hi: RawFrame, lo: RawFrame):
+    """Clipping that spreads over a range of values instead of one plateau (Foveon, some
+    CCDs at their lowest ISO). Found by comparing the most exposed frame `hi` with the next
+    one `lo`: unclipped areas scale with the exposure ratio K, clipped ones don't. Uses
+    4x4-pixel block means of each single-colour plane so noise and sub-pixel movement don't
+    matter. Returns (level, reject) per colour index in DN above black (nan for a colour that doesn't clip), or None if nothing clips."""
+    nc = len(hi.colors)
+    level, reject = np.full(nc, np.nan), np.full(nc, np.nan)
+    for (_, ci, _, _, _, pa), (_, _, _, _, _, pb) in zip(hi.planes(), lo.planes()):
+        if pa.shape != pb.shape:
+            return None
+        h, w = pa.shape[0] // 4 * 4, pa.shape[1] // 4 * 4
+        A = (pa[:h, :w].astype(np.float32) - hi.black[ci]).reshape(h // 4, 4, w // 4, 4)
+        B = (pb[:h, :w].astype(np.float32) - lo.black[ci]).reshape(h // 4, 4, w // 4, 4)
+        Ab, Bb = A.mean(axis=(1, 3)), B.mean(axis=(1, 3))
+        top = float(np.percentile(Ab, 99.9))
+        mid = (Ab > 0.02 * top) & (Ab < 0.4 * top) & (Bb > 0)
+        if top <= 0 or mid.sum() < 100:
+            continue
+        K = float(np.median(Ab[mid] / Bb[mid]))
+        if not K > 1.2:                       # frames must differ in exposure
+            continue
+        clipped = (K * Bb > 1.3 * Ab) & (Ab > 0.5 * top)
+        if clipped.sum() < max(50, 1e-3 * Ab.size):
+            continue
+        level[ci] = float(np.median(Ab[clipped]))
+        reject[ci] = float(np.percentile(A.transpose(0, 2, 1, 3)[clipped], 0.5))
+    return None if np.isnan(level).all() else (level, reject)

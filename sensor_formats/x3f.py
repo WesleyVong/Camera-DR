@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import rawpy
 
-from .base import AnalysisError, RawFrame, Saturation, apply_flip
+from .base import AnalysisError, RawFrame, Saturation, apply_flip, soft_clip
 
 EXTENSIONS = {".x3f"}
 
@@ -288,36 +288,6 @@ def load_raw(meta) -> RawFrame:
                         black_note="dark-shield areas (CAMF)")
 
 
-def _soft_clip(hi: RawFrame, lo: RawFrame):
-    """Foveon data clip softly: clipped pixels spread over a range of values instead of one
-    plateau. Found by comparing the most exposed frame with the next one: unclipped areas
-    scale with the exposure ratio K, clipped ones don't. Uses 4x4-pixel block means so
-    noise and sub-pixel movement don't matter. Returns (level, reject) per layer in DN
-    above black (nan for a layer that doesn't clip), or None if nothing clips."""
-    nc = len(hi.colors)
-    level, reject = np.full(nc, np.nan), np.full(nc, np.nan)
-    for (_, ci, _, _, _, pa), (_, _, _, _, _, pb) in zip(hi.planes(), lo.planes()):
-        if pa.shape != pb.shape:
-            return None
-        h, w = pa.shape[0] // 4 * 4, pa.shape[1] // 4 * 4
-        A = (pa[:h, :w].astype(np.float32) - hi.black[ci]).reshape(h // 4, 4, w // 4, 4)
-        B = (pb[:h, :w].astype(np.float32) - lo.black[ci]).reshape(h // 4, 4, w // 4, 4)
-        Ab, Bb = A.mean(axis=(1, 3)), B.mean(axis=(1, 3))
-        top = float(np.percentile(Ab, 99.9))
-        mid = (Ab > 0.02 * top) & (Ab < 0.4 * top) & (Bb > 0)
-        if top <= 0 or mid.sum() < 100:
-            continue
-        K = float(np.median(Ab[mid] / Bb[mid]))
-        if not K > 1.2:                       # frames must differ in exposure
-            continue
-        clipped = (K * Bb > 1.3 * Ab) & (Ab > 0.5 * top)
-        if clipped.sum() < max(50, 1e-3 * Ab.size):
-            continue
-        level[ci] = float(np.median(Ab[clipped]))
-        reject[ci] = float(np.percentile(A.transpose(0, 2, 1, 3)[clipped], 0.5))
-    return None if np.isnan(level).all() else (level, reject)
-
-
 def saturation(metas, hi: RawFrame) -> Saturation:
     """Clipping level per layer, in DN above the black level of the brightest frame `hi`
     (metas[-1]): the CAMF saturation level, or the observed soft clipping where the data
@@ -325,7 +295,7 @@ def saturation(metas, hi: RawFrame) -> Saturation:
     level = max_raw(read_camf(str(metas[-1].path))) - hi.black
     reject = level - 2
     source = "CAMF saturation level"
-    soft = _soft_clip(hi, load_raw(metas[-2])) if len(metas) > 1 else None
+    soft = soft_clip(hi, load_raw(metas[-2])) if len(metas) > 1 else None
     if soft is not None:
         lower = soft[0] < level                      # nan compares False
         if lower.any():
