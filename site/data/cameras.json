@@ -37,7 +37,25 @@
    "debug_isos": []
   },
   {
+   "folder": "d1",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "d200",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "dcs645m",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dimage-a2",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
@@ -98,6 +116,12 @@
   },
   {
    "folder": "nex5",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "powershot-g7x-2",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
