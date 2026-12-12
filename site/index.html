@@ -20,7 +20,10 @@
   <header>
     <div class="title-row">
       <h1 id="cam-title"></h1>
-      <label class="picker">Camera <select id="cam-select"></select></label>
+      <div class="pickers">
+        <label class="picker">Make <select id="make-select"></select></label>
+        <label class="picker">Model <select id="cam-select"></select></label>
+      </div>
     </div>
     <p class="sub" id="cam-sub"></p>
   </header>
@@ -71,11 +74,11 @@
 <main id="compare-view" hidden>
   <header>
     <h1>Camera comparison</h1>
-    <p class="sub">Pick up to 8 cameras. Colors stay with a camera while it is selected.</p>
+    <p class="sub">Pick up to 8 cameras, grouped by make. Colors stay with a camera while it is selected.</p>
   </header>
 
   <section class="filters">
-    <div class="filter-row"><span class="flabel">Cameras</span><div id="cmp-cams" class="chips"></div></div>
+    <div class="filter-row cams-row"><span class="flabel">Cameras</span><div id="cmp-cams" class="make-groups"></div></div>
     <div class="filter-row">
       <span class="flabel">DR</span>
       <label><input type="radio" name="cmp-metric" value="both" checked> both</label>
