@@ -802,18 +802,18 @@ def bracket_pair(prev: dict, cur: dict):
     D = cur - K * prev cancels everything that scales with exposure (chart / monitor
     texture, PRNU, vignetting), leaving temporal noise:
         var(D) = var_t(S_cur) + K^2 var_t(S_prev).
-    Returns (log2 K, rows of (S_prev, S_cur, K, var(D)))."""
+    Returns (log2 K, {block key: (S_prev, S_cur, K, var(D))})."""
     keys = [k for k in prev if k in cur and prev[k].shape == cur[k].shape]
     means = {k: (float(prev[k].mean()), float(cur[k].mean())) for k in keys}
     use = [k for k in keys if means[k][0] > 5]
     if len(use) < 3:
-        return float("nan"), []
+        return float("nan"), {}
     K = sum(means[k][1] for k in use) / sum(means[k][0] for k in use)
-    rows = []
+    rows = {}
     for k in keys:
         d = cur[k].astype(np.float64) - K * prev[k]
         _, vd, _ = _detrended_var(d)
-        rows.append((means[k][0], means[k][1], K, vd))
+        rows[k] = (means[k][0], means[k][1], K, vd)
     return math.log2(K), rows
 
 
@@ -940,8 +940,24 @@ def fit_pairs(rows) -> tuple[float, float]:
 def _clip_plateau(fr: RawFrame) -> float | None:
     """Raw value of a sharp clipping plateau: a value far more common than most, with almost
     no pixels above it (most cameras). None if there isn't one."""
-    white = fr.white
-    sub = fr.raw[::3, ::3].ravel()
+    return _plateau(fr.raw[::3, ::3].ravel(), fr.white)
+
+
+def _channel_clips(fr: RawFrame) -> dict[str, float]:
+    """Clipping plateau of each color on its own, in DN above black (the lower one where a
+    color has two CFA positions, nan where it has no plateau). Cameras that scale some colors
+    in the raw file clip those at the white level and the unscaled color lower."""
+    found: dict[str, list[float]] = {}
+    for _, ci, *_, p in fr.planes():
+        raw = _plateau(p[::2, ::2].ravel(), fr.white)
+        found.setdefault(base_color(fr.colors[ci]), []).append(
+            float("nan") if raw is None else raw - float(fr.black[ci]))
+    return {c: min((x for x in v if math.isfinite(x)), default=float("nan"))
+            for c, v in found.items()}
+
+
+def _plateau(sub: np.ndarray, white: float) -> float | None:
+    """The clipping plateau among the raw values `sub` (see _clip_plateau)."""
     vals, counts = np.unique(sub[sub > 0.5 * white], return_counts=True)
     if vals.size:
         big = counts > max(1e-3 * sub.size, 20 * np.median(counts))
@@ -959,6 +975,12 @@ def measure_saturation(metas: list[FrameMeta]) -> Saturation:
     A format module's level is used if it has one, unless the data visibly clip lower;
     otherwise the clipping plateau, else the metadata white level."""
     hi = load_raw(metas[-1])
+    sat = _saturation(metas, hi)
+    sat.channel_clip = _channel_clips(hi)
+    return sat
+
+
+def _saturation(metas: list[FrameMeta], hi: RawFrame) -> Saturation:
     max_dn = float(max(np.max(p) - hi.black[ci] for _, ci, *_, p in hi.planes()))
     raw = _clip_plateau(hi)
     plateau = None
@@ -1039,26 +1061,44 @@ class IsoResult:
     rel_ev: list[float]             # from metadata, relative to the reference frame
     measured_ev: list[float]        # from overlapping patches (nan where not measurable)
     ref_index: int
-    sat_dn: float
     stats: list[PatchStat]
-    fit: NoiseFit
-    channel_gain: dict[str, float]
-    edr: float
-    pdr: float
-    edr_measured: float             # direct SNR=1 crossing from data (nan if not reached)
-    read_extrapolated: bool
-    pair_read: float                # bracket-pair (texture-free) cross-check
-    pair_gain: float
-    warnings: list[str]
+    sat: Saturation                 # clipping point of this ISO (measure_saturation)
+    pair_rows: dict[str, list]      # bracket-pair rows per color (fit_pairs input)
+    channel_fit: dict[str, NoiseFit]    # noise model of each color fitted on its own
+    notes: list[str] = field(default_factory=list)  # warnings from reading the metadata
     black: float = float("nan")     # reference frame's black level (DN, median over colors)
-    sat_source: str = ""            # how the saturation level was found
     texture: dict = field(default_factory=dict)   # noise_texture medians (see summarize_texture)
+    layered: bool = False           # stacked-layer sensor (Foveon)
+    # set by fit_dr
+    fit: NoiseFit | None = None
+    sat_dn: float = float("nan")    # saturation used for EDR/PDR, DN above black
+    sat_source: str = ""            # how the saturation level was found
+    edr: float = float("nan")
+    pdr: float = float("nan")
+    edr_measured: float = float("nan")  # direct SNR=1 crossing from data (nan if not reached)
+    read_extrapolated: bool = False
+    pair_read: float = float("nan")     # bracket-pair (texture-free) cross-check
+    pair_gain: float = float("nan")
+    n_fit: int = 0                  # patch measurements in the fit
+    fit_color: str = ""             # the one color the fit uses ("" = all colors pooled)
+    warnings: list[str] = field(default_factory=list)
+    # factor by which the camera multiplied each color in the raw file, relative to fit_color
+    # (empty unless apply_channel_scaling found scaled colors)
+    channel_scale: dict[str, float] = field(default_factory=dict)
     nr_flag: str = ""               # noise-reduction verdict, set per camera (flag_noise_reduction)
+
+    @property
+    def channel_gain(self) -> dict[str, float]:
+        return {c: f.gain_e_per_dn for c, f in self.channel_fit.items()}
+
+    def scale_of(self, color: str) -> float:
+        """Factor by which the camera multiplied `color` in the raw file (1 if it didn't)."""
+        return self.channel_scale.get(color, 1.0)
 
 
 def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path | None,
                 camera_dir: Path, sat: Saturation) -> IsoResult:
-    warnings = [n for m in metas for n in m.notes]      # exposure.md overrides
+    notes = [n for m in metas for n in m.notes]      # exposure.md overrides
     metas = sorted(metas, key=lambda m: m.ev)
     evs = np.array([m.ev for m in metas])
     ref = int(np.argsort(evs)[(len(evs) - 1) // 2])          # median exposure = 0 EV
@@ -1077,19 +1117,19 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
         print(f"         raw data rotated into display orientation (LibRaw flip {ref_flip})")
     if grid.renumbered:
         print(f"         chart appears {grid.renumbered}; patches renumbered to match DR_Grid")
-    if ref_frame.layered:
+    layered = ref_frame.layered
+    if layered:
         print(f"         stacked-layer sensor: {len(ref_frame.colors)} layers measured "
               f"as separate channels")
     black = float(np.median(ref_frame.black))
     del ref_frame
     if debug_dir is not None:
         save_debug(det, grid, debug_dir / f"iso_{iso}_patches.jpg", iso)
-    sat_dn = sat.dn
     if not sat.source.startswith("observed clipping plateau"):
-        print(f"         saturation {sat_dn:.0f} DN above black: {sat.source}")
+        print(f"         saturation {sat.dn:.0f} DN above black: {sat.source}")
 
     # Frames one at a time (darkest first); keep the previous frame's blocks for the pair check
-    stats, pair_rows, steps, prev, texture = [], [], [], None, []
+    stats, pair_rows, steps, prev, texture = [], {}, [], None, []
     frame_blacks, black_note = [], ""
     for fi, m in enumerate(metas):
         fr = load_raw(m)
@@ -1100,6 +1140,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
                 "changed within the bracket, so the frames don't line up. Re-shoot, or keep "
                 "the camera level so every frame records the same orientation.")
         st, blocks = measure_frame(fr, grid, fi, sat)
+        plane_color = {key: base_color(fr.colors[ci]) for key, ci, *_ in fr.planes()}
         if fr.black_note:
             frame_blacks.append(float(np.median(fr.black)))
             black_note = fr.black_note
@@ -1108,7 +1149,8 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
         if prev is not None:
             step, rows = bracket_pair(prev, blocks)
             steps.append(step)
-            pair_rows += rows
+            for k, row in rows.items():               # block key = (row, col, *plane key)
+                pair_rows.setdefault(plane_color[k[2:]], []).append(row)
             texture += noise_texture(prev, blocks, step)
         prev = blocks
     del prev, blocks
@@ -1119,26 +1161,70 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     # measured exposure of each frame relative to the reference, chained through the steps
     cum = np.concatenate([[0.0], np.cumsum(steps)]) if steps else np.zeros(1)
     measured = list(cum - cum[ref]) if np.isfinite(cum).all() else [float("nan")] * len(metas)
-    pair_read, pair_gain = fit_pairs(pair_rows)
 
+    s = np.array([st.mean for st in stats])
+    v = np.array([st.var for st in stats])
+    channel_fit = {}
+    for col in sorted({st.color for st in stats}):
+        sel = np.array([st.color == col for st in stats])
+        if sel.sum() >= 8:
+            channel_fit[col] = fit_noise(s[sel], v[sel])
+
+    res = IsoResult(iso, metas, rel_ev, measured, ref, stats, sat, pair_rows, channel_fit,
+                    notes, black, summarize_texture(texture), layered)
+    fit_dr(res)
+    print(f"         {res.n_fit} patch measurements | read {res.fit.read_noise:.2f} DN | "
+          f"gain {res.fit.gain_e_per_dn:.3f} e-/DN | sat {res.sat_dn:.0f} DN | "
+          f"EDR {res.edr:.2f} EV | PDR {res.pdr:.2f} EV")
+    print(f"         measured bracket {', '.join(f'{x:+.2f}' for x in measured)} EV | "
+          f"pair check: read {res.pair_read:.2f} DN, gain {res.pair_gain:.3f} e-/DN")
+    tx = res.texture
+    if tx:
+        print(f"         noise texture: neighbor corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
+              f"(h / v), binning ratio {tx['bin2']:.2f} (2x2) / {tx['bin4']:.2f} (4x4)")
+    for w in res.warnings:
+        print(f"         WARNING: {w}")
+    return res
+
+
+def fit_dr(res: IsoResult, color: str | None = None) -> None:
+    """Fit the noise model of one ISO and derive EDR, PDR and the fit checks, into `res`.
+
+    color=None: all colors pooled, against the ISO's saturation (measure_saturation).
+    color='G' (say): that color alone, against its own clipping point, for cameras that scale
+    the other colors in the raw file (apply_channel_scaling).
+    Raises AnalysisError, leaving `res` unchanged, if the fit fails."""
+    sat_dn, sat_source = res.sat.dn, res.sat.source
+    warnings = list(res.notes)
+    if color is None:
+        stats = res.stats
+        pair_rows = [row for rows in res.pair_rows.values() for row in rows]
+    else:
+        clip = res.sat.channel_clip.get(color, float("nan"))
+        if math.isfinite(clip):
+            sat_dn, sat_source = clip, f"observed clipping plateau of {color}"
+        else:
+            warnings.append(f"{color} never clips in the brightest frame; saturation is the "
+                            f"{sat_source} of all colors, which may be too high for {color}")
+        # patches the pooled level let through can sit on this color's (lower) clip
+        stats = [st for st in res.stats if st.color == color
+                 and st.mean + 4 * math.sqrt(max(st.var, 0.0)) < sat_dn]
+        pair_rows = res.pair_rows.get(color, [])
     s = np.array([st.mean for st in stats])
     v = np.array([st.var for st in stats])
     fit = fit_noise(s, v)
     if not fit.ok or not np.isfinite(fit.read_var):
-        raise AnalysisError(f"ISO {iso}: noise model fit failed ({len(stats)} valid patches).")
+        raise AnalysisError(f"ISO {res.iso}: noise model fit failed ({len(stats)} valid "
+                            f"{color + ' ' if color else ''}patches).")
 
-    channel_gain = {}
-    for col in sorted({st.color for st in stats}):
-        sel = np.array([st.color == col for st in stats])
-        if sel.sum() >= 8:
-            channel_gain[col] = fit_noise(s[sel], v[sel]).gain_e_per_dn
-    g = [x for x in channel_gain.values() if np.isfinite(x)]
-    if len(g) > 1 and (max(g) / min(g) > 1.2):
-        warnings.append("per-channel gains differ by >20% (camera may scale channels "
-                        "digitally; pooled fit may be biased)")
+    if color is None:
+        g = [x for x in res.channel_gain.values() if np.isfinite(x)]
+        if len(g) > 1 and (max(g) / min(g) > 1.2):
+            warnings.append("per-channel gains differ by >20% (camera may scale channels "
+                            "digitally; pooled fit may be biased)")
 
     edr = math.log2(sat_dn / fit.read_noise)
-    diag = math.hypot(*frames_px(metas))
+    diag = math.hypot(*frames_px(res.frames))
     t = PDR_SNR * COC_DIVISOR / diag          # per-pixel SNR equivalent to SNR 20 at the CoC
     s20 = fit.signal_at_snr(t)
     pdr = math.log2(sat_dn / s20) if s20 > 0 else float("nan")
@@ -1155,14 +1241,15 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
             sx = 2 ** (x0 + (1 - y0) * (x1 - x0) / (y1 - y0))
             edr_measured = math.log2(sat_dn / sx)
 
-    read_extrapolated = v.min() > 2.0 * fit.read_var
+    read_extrapolated = bool(v.min() > 2.0 * fit.read_var)
     if read_extrapolated:
         warnings.append("darkest patch is well above the read-noise floor; read noise "
                         "(and EDR) are extrapolated from the model")
-    for e, m, meta in zip(rel_ev, measured, metas):
+    for e, m, meta in zip(res.rel_ev, res.measured_ev, res.frames):
         if np.isfinite(m) and abs(m - e) > 0.35:
             warnings.append(f"{meta.path.name}: EXIF bracket {e:+.2f} EV but measured "
                             f"{m:+.2f} EV (monitor flicker, shutter error or movement?)")
+    pair_read, pair_gain = fit_pairs(pair_rows)
     if np.isfinite(pair_read) and np.isfinite(pair_gain):
         dr_ = abs(pair_read / fit.read_noise - 1)
         dg_ = abs(pair_gain / fit.gain_e_per_dn - 1)
@@ -1174,21 +1261,77 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     else:
         warnings.append("bracket-pair check could not be computed")
 
-    res = IsoResult(iso, metas, rel_ev, measured, ref, sat_dn, stats, fit, channel_gain,
-                    edr, pdr, edr_measured, read_extrapolated, pair_read, pair_gain, warnings,
-                    black, sat.source, summarize_texture(texture))
-    print(f"         {len(stats)} patch measurements | read {fit.read_noise:.2f} DN | "
-          f"gain {fit.gain_e_per_dn:.3f} e-/DN | sat {sat_dn:.0f} DN | "
-          f"EDR {edr:.2f} EV | PDR {pdr:.2f} EV")
-    print(f"         measured bracket {', '.join(f'{x:+.2f}' for x in measured)} EV | "
-          f"pair check: read {pair_read:.2f} DN, gain {pair_gain:.3f} e-/DN")
-    tx = res.texture
-    if tx:
-        print(f"         noise texture: neighbor corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
-              f"(h / v), binning ratio {tx['bin2']:.2f} (2x2) / {tx['bin4']:.2f} (4x4)")
-    for w in warnings:
-        print(f"         WARNING: {w}")
-    return res
+    res.fit, res.sat_dn, res.sat_source = fit, sat_dn, sat_source
+    res.edr, res.pdr, res.edr_measured = edr, pdr, edr_measured
+    res.read_extrapolated, res.pair_read, res.pair_gain = read_extrapolated, pair_read, pair_gain
+    res.n_fit, res.fit_color, res.warnings = len(stats), color or "", warnings
+
+
+# Colors the camera multiplies in the raw file. Unscaled cameras show per-color gain ratios
+# up to ~1.08 (fit scatter, a7R V); scaled ones from ~1.12 (Nikon D200) to ~1.8 (Nikon D1).
+SCALE_MIN = 1.10        # gain and read noise (DN) both differ from the reference by this much
+SCALE_E_TOL = 0.15      # and every color's read noise in electrons matches within this fraction
+
+
+def channel_scaling(results: list[IsoResult]) -> tuple[str, dict[str, float]] | None:
+    """Colors that the camera multiplies in the raw file: a white balance applied before the
+    raw is written, digitally or as a separate analog gain per color. A scaled color carries
+    the same photosites' signal times a factor: its gain (e-/DN) is lower and its read noise
+    (DN) higher by that factor, so its read noise in electrons is unchanged. Colors whose read
+    noise in electrons differs (Foveon layers, processed DNGs) are not scaled copies, and then
+    nothing is returned. Medians over the camera's ISOs decide, so one noisy fit can't.
+
+    Returns (reference color, {other color: scale factor}), the reference being the least
+    amplified color, or None if no color is scaled by SCALE_MIN or more."""
+    use = [r for r in results if not r.layered and len(r.channel_fit) > 1
+           and all(np.isfinite(f.read_var) and f.inv_gain > 0 for f in r.channel_fit.values())]
+    if not use:
+        return None
+    colors = sorted(set.intersection(*(set(r.channel_fit) for r in use)))
+    if len(colors) < 2:
+        return None
+
+    def median_ratio(a: str, b: str, by: str) -> float:
+        """Median over the ISOs of a's gain (e-/DN) or read noise (DN) over b's."""
+        get = (lambda f: f.gain_e_per_dn) if by == "gain" else (lambda f: f.read_noise)
+        return float(np.median([get(r.channel_fit[a]) / get(r.channel_fit[b]) for r in use]))
+
+    ref = max(colors, key=lambda c: median_ratio(c, colors[0], "gain"))
+    scale, scaled = {}, False
+    for c in colors:
+        if c == ref:
+            continue
+        by_gain = median_ratio(ref, c, "gain")
+        by_read = median_ratio(c, ref, "read")
+        if abs(by_read / by_gain - 1) > SCALE_E_TOL:
+            return None                 # read noise in electrons differs: not a scaled copy
+        scaled |= min(by_gain, by_read) >= SCALE_MIN
+        scale[c] = math.sqrt(by_gain * by_read)
+    return (ref, scale) if scaled else None
+
+
+def apply_channel_scaling(results: list[IsoResult]) -> str:
+    """If the camera scales some colors in the raw file (channel_scaling), refit every ISO on
+    the least amplified color alone, against that color's own clipping point. Pooling would
+    mix noise at different scales, and a scaled color reaches the white level with less light
+    than the photosites hold. Returns a note for the console, or "" if nothing is scaled."""
+    found = channel_scaling(results)
+    if found is None:
+        return ""
+    ref, scale = found
+    desc = ", ".join(f"{c} x{s:.2f}" for c, s in sorted(scale.items()))
+    note = (f"colors scaled in the raw file: {desc} relative to {ref} (same read noise in "
+            f"electrons); noise model, saturation and DR from {ref} alone")
+    for r in results:
+        try:
+            fit_dr(r, ref)
+        except AnalysisError as e:
+            r.warnings.append(f"{e} DR is from all colors pooled, which the scaled colors "
+                              "bias.")
+            continue
+        r.channel_scale = {ref: 1.0, **scale}
+        r.warnings.append(note)
+    return note
 
 
 _PX_CACHE: dict[Path, tuple[int, int]] = {}
@@ -1276,7 +1419,8 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
 
     # Heights in inches: header, noise panels, DR panel, table (grows per ISO), notes
     row_in = 0.27
-    heights = [5.6, 4.0, row_in * (n + 1.6), 1.45]
+    heights = [5.6, 4.0, row_in * (n + 1.6),
+               1.45 + (0.2 if any(r.channel_scale for r in results) else 0.0)]
     gaps = 1.0 + 0.75 + 0.55 + 0.25          # header + space under each row
     fig_h = sum(heights) + gaps
     fig = plt.figure(figsize=(16, fig_h), facecolor=SURFACE)
@@ -1299,10 +1443,11 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
         v = np.array([st.var for st in res.stats])
         for ch in sorted({st.color for st in res.stats}):
             sel = np.array([st.color == ch for st in res.stats]) & (s > 0)
-            ax_snr.scatter(np.log2(s[sel] / res.sat_dn), s[sel] / np.sqrt(v[sel]),
+            k = res.scale_of(ch)        # scaled colors back on the fitted color's scale
+            ax_snr.scatter(np.log2(s[sel] / k / res.sat_dn), s[sel] / np.sqrt(v[sel]),
                            s=6 if many else 9, color=col, marker=markers.get(ch, "o"),
                            alpha=0.45 if many else 0.55, linewidths=0)
-            ax_noise.scatter(s[sel], np.sqrt(v[sel]), s=6 if many else 9, color=col,
+            ax_noise.scatter(s[sel] / k, np.sqrt(v[sel]) / k, s=6 if many else 9, color=col,
                              marker=markers.get(ch, "o"), alpha=0.45 if many else 0.55,
                              linewidths=0)
         xs = np.logspace(math.log10(max(res.fit.read_noise * 0.05, 1e-2)),
@@ -1406,7 +1551,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
             f"{pct(r.pair_read, r.fit.read_noise)} / {pct(r.pair_gain, g)}",
             f"{r.edr:.2f}",
             f"{r.pdr:.2f}",
-            str(len(r.stats)),
+            str(r.n_fit),
         ])
     tab = ax_tab.table(cellText=rows, colLabels=header, cellLoc="center", bbox=[0, 0, 1, 1],
                        colWidths=[0.06, 0.13, 0.12, 0.08, 0.09, 0.08, 0.1, 0.13, 0.07, 0.07,
@@ -1419,14 +1564,30 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
         cell.set_text_props(color=INK_2 if ri == 0 else INK, weight="bold" if ri == 0 else None)
 
     ax_notes.axis("off")
+    sats = [r.sat_dn for r in results]
+    fit_colors = {r.fit_color for r in results}
+    scaled = next((r for r in results if r.channel_scale), None)
     notes = [
         f"Sensor {w}×{h} px  ·  CoC = diagonal/{COC_DIVISOR:g} = {diag / COC_DIVISOR:.2f} px  ·  "
         f"PDR floor: SNR {PDR_SNR:g} at CoC = {t_pdr:.2f} per pixel  ·  " +
-        (f"Saturation {results[0].sat_dn:.0f} DN above black ({results[0].sat_source})"
+        (f"Saturation {min(sats):.0f}{'' if max(sats) - min(sats) < 1 else f'–{max(sats):.0f}'}"
+         f" DN above black ({results[0].sat_source})"
          if len({r.sat_source for r in results}) == 1
          else "Saturation differs by ISO; values and how each was found: dr_summary.csv"),
         "EDR = log2(saturation / read noise).  PDR = log2(saturation / signal at PDR floor).  "
-        "Noise model: σ² = read² + S/gain + (PRNU·S)², all color channels pooled.",
+        "Noise model: σ² = read² + S/gain + (PRNU·S)², " +
+        (f"fitted to {fit_colors.pop()} only." if len(fit_colors) == 1 and "" not in fit_colors
+         else "all color channels pooled." if fit_colors == {""}
+         else "fitted per ISO as listed in dr_summary.csv."),
+    ]
+    if scaled is not None:
+        ref = scaled.fit_color
+        others = ", ".join(f"{c} ×{k:.2f}" for c, k in sorted(scaled.channel_scale.items())
+                           if c != ref)
+        notes.append(f"Colors scaled in the raw file: {others} relative to {ref} (same read "
+                     f"noise in electrons). They are plotted divided by that factor; saturation "
+                     f"is {ref}'s own clipping point.")
+    notes += [
         "Pair check: temporal-only fit from adjacent brackets (frame_j − k·frame_i cancels "
         "chart texture & PRNU); % difference vs. main fit.",
         "Data: dr_summary.csv (per ISO) and dr_patches.csv (every patch measurement) in this "
@@ -1492,7 +1653,8 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
             "noise_corr_h", "noise_corr_v", "noise_bin2_ratio", "noise_bin4_ratio",
             "noise_reduction"]
     chans = sorted({c for r in results for c in r.channel_gain})
-    cols += [f"gain_{c}_e_per_dn" for c in chans] + ["warnings"]
+    cols += [f"gain_{c}_e_per_dn" for c in chans]
+    cols += [f"channel_scale_{c}" for c in chans] + ["warnings"]
     with open(summary, "w", newline="", encoding="utf-8") as fh:
         wr = csv.writer(fh)
         wr.writerow(cols)
@@ -1508,11 +1670,12 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                 _num(r.edr), _num(r.pdr), _num(r.edr_measured),
                 _num(r.fit.signal_at_snr(t_pdr)), _num(t_pdr), _num(float(COC_DIVISOR)),
                 w, h, _num(r.pair_read), _num(r.pair_gain),
-                int(r.read_extrapolated), len(r.stats),
+                int(r.read_extrapolated), r.n_fit,
                 *[_num(r.texture.get(k, float("nan"))) for k in
                   ("corr_h", "corr_v", "bin2", "bin4")],
                 int(bool(r.nr_flag)) if r.texture else "",
                 *[_num(r.channel_gain.get(c, float("nan"))) for c in chans],
+                *[_num(r.channel_scale.get(c, float("nan"))) for c in chans],
                 " | ".join(r.warnings),
             ])
 
@@ -1533,7 +1696,8 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                     int(st.frame == r.ref_index), st.row, st.col,
                     st.row * GRID_COLS + st.col, st.color, _num(st.mean),
                     _num(st.var), _num(sd), _num(st.mean / sd if sd > 0 else float("nan")),
-                    _num(math.log2(st.mean / r.sat_dn)) if st.mean > 0 else "",
+                    _num(math.log2(st.mean / r.scale_of(st.color) / r.sat_dn))
+                    if st.mean > 0 else "",
                     st.npix,
                 ])
     return summary, patches
@@ -1557,6 +1721,18 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
             print(f"         ERROR: ISO {iso} skipped: {e}", file=sys.stderr)
     if not results:
         raise AnalysisError("no ISO could be analyzed:\n  " + "\n  ".join(failed))
+    printed = {r.iso: set(r.warnings) for r in results}
+    scaling = apply_channel_scaling(results)
+    if scaling:
+        print(f"  NOTE: {scaling}")
+        for r in results:
+            print(f"    ISO {r.iso}: {r.n_fit} {r.fit_color or 'pooled'} patch measurements | "
+                  f"read {r.fit.read_noise:.2f} DN | gain {r.fit.gain_e_per_dn:.3f} e-/DN | "
+                  f"sat {r.sat_dn:.0f} DN | EDR {r.edr:.2f} EV | PDR {r.pdr:.2f} EV | "
+                  f"pair check: read {r.pair_read:.2f} DN, gain {r.pair_gain:.3f} e-/DN")
+            for w in r.warnings:
+                if w != scaling and w not in printed[r.iso]:
+                    print(f"         WARNING: {w}")
     camera_note = flag_noise_reduction(results)
     nr = [r.iso for r in results if r.nr_flag]
     if nr:

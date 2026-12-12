@@ -74,12 +74,15 @@ Missing values (e.g. a measurement that wasn't possible) are left empty. All sig
 | `noise_corr_h`, `noise_corr_v`, `noise_bin2_ratio`, `noise_bin4_ratio` | Spatial structure of the temporal noise (see *How it works*, step 8) |
 | `noise_reduction` | 1 if noise reduction was detected at this ISO |
 | `gain_<color>_e_per_dn` | Gain fitted separately for each color channel |
+| `channel_scale_<color>` | Factor by which the camera multiplied this color in the raw file, relative to the fitted color (empty unless scaled colors were found; see *How it works*, step 5) |
 | `warnings` | Warnings for this ISO, separated by ` \| ` |
 
 **`dr_patches.csv`**: `iso`, `file`, `exposure_time_s`, `f_number`, `rel_ev_exif`,
 `rel_ev_measured`, `is_reference_frame`, `patch_row`, `patch_col`, `patch_index` (0–76, row
 by row from the top left), `color`, `mean_dn`, `variance_dn2`, `noise_dn`, `snr`,
-`signal_rel_saturation_ev`, `n_pixels`.
+`signal_rel_saturation_ev`, `n_pixels`. Means and variances are as measured, in the raw
+file's DN. For a scaled color, `signal_rel_saturation_ev` uses its mean divided by
+`channel_scale_<color>`.
 
 Example: refit or re-plot in pandas:
 
@@ -235,11 +238,32 @@ includes a ready-to-fill table listing that folder's files. Format:
    clipping plateau (a raw value far more common than most, with almost nothing above it;
    histogram spikes further down are not taken for clipping), otherwise the metadata white
    level. A sensor-format module can supply its own level; the plateau still wins if the
-   data clip lower. With several colors, the lowest clip point is used.
+   data clip lower. With several colors, the lowest clip point is used (except for cameras
+   that scale colors in the raw file; see step 5).
 5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colors pooled.
    All photosites share one gain, and the pink chart puts R/B and G at different levels,
    which widens the coverage. Per-channel gains are also fitted, with a warning if they
    disagree.
+
+   **Scaled colors.** Some cameras multiply colors in the raw file before writing it (a
+   white balance applied digitally or as a separate analog gain per color, e.g. the Nikon
+   D1 and D200 and the Pentax *ist D). A scaled color carries the same photosites' signal
+   times a factor: its gain (e⁻/DN) is lower and its read noise (DN) higher by that factor,
+   so its read noise in electrons is the same. It also reaches the white level with less
+   light than the photosites hold. Pooling such colors mixes noise at different scales and
+   understates the DR. So, per camera, using medians over all its ISOs:
+   * the least amplified color (highest gain) is the reference;
+   * a color is **scaled** when its gain and its read noise (DN) both differ from the
+     reference's by at least ×1.10, and the camera counts as scaling colors only if every
+     color's read noise in electrons matches the reference's within 15%. Colors that differ
+     in electrons are not copies of one signal (a processed DNG, for example), and
+     stacked-layer sensors (Foveon) are never treated as scaled.
+
+   For such a camera the noise model, EDR and PDR come from the reference color alone.
+   Saturation is that color's own clipping plateau in the brightest frame. If the reference
+   color never clips, saturation stays the level of step 4, with a warning that it may be
+   too high. The scale factors are written to `dr_summary.csv`, and the plot shows the
+   scaled colors divided by their factor.
 6. **Dynamic range.**
    * **Engineering DR** = `log2(saturation / read noise)`, where SNR = 1.
    * **Photographic DR** (Bill Claff / photonstophotos.net) = `log2(saturation / S₂₀)`, where

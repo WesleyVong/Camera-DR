@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -53,6 +53,9 @@ class Saturation:
     reject: np.ndarray      # pixels at or above this count as clipped
     source: str             # how it was found (shown in the plot and CSV)
     max_dn: float           # brightest value seen in the most exposed frame, DN above black
+    # clipping plateau of each color on its own, DN above black (nan: that color has none).
+    # Used only for cameras that scale some colors in the raw file (see channel_scaling).
+    channel_clip: dict[str, float] = field(default_factory=dict)
 
     @property
     def dn(self) -> float:
