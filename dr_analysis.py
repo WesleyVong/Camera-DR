@@ -358,8 +358,7 @@ def load_raw(meta: FrameMeta) -> RawFrame:
             pattern = np.zeros((1, 1), dtype=int)
             desc = "L"
         else:
-            n = np.array(pattern).shape[0]
-            pattern = np.array(apply_flip(r.raw_colors_visible, flip)[:n, :n])
+            pattern = _visible_pattern(r, flip)
             desc = r.color_desc.decode()
         # Name color indices; duplicates (e.g. second G in RGBG) become 'G2'
         colors, seen = [], {}
@@ -373,6 +372,21 @@ def load_raw(meta: FrameMeta) -> RawFrame:
         if flip & 4:
             w, h = h, w
         return RawFrame(meta, raw, pattern, colors, black, int(r.white_level), (w, h), flip)
+
+
+def _visible_pattern(r: rawpy.RawPy, flip: int) -> np.ndarray:
+    """The n x n CFA tile at the origin of the visible area after apply_flip, i.e.
+    apply_flip(r.raw_colors_visible, flip)[:n, :n], without building LibRaw's color map of
+    every pixel (60 MP on an a7R V). That map is raw_pattern repeated from the raw origin,
+    so only the row and column indices need flipping; broadcast_to keeps them 1-D."""
+    pattern = np.asarray(r.raw_pattern)
+    n = pattern.shape[0]
+    s = r.sizes
+    rows = np.broadcast_to(((np.arange(s.height) + s.top_margin) % n)[:, None],
+                           (s.height, s.width))
+    cols = np.broadcast_to(((np.arange(s.width) + s.left_margin) % n)[None, :],
+                           (s.height, s.width))
+    return pattern[apply_flip(rows, flip)[:n, :n], apply_flip(cols, flip)[:n, :n]]
 
 
 def base_color(name: str) -> str:
@@ -728,25 +742,47 @@ class PatchStat:
     npix: int
 
 
+def _subtract_plane(z: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+    """z (2-D float64) minus its least-squares plane a + b*x + c*y, fitted to the pixels
+    where `keep` is True (every pixel if None) and subtracted from all of them. The 3x3
+    normal equations are built from row and column sums, so no N x 3 design matrix is
+    needed: the same plane as lstsq to rounding error, several times faster on the large
+    patch blocks of high-resolution sensors."""
+    h, w = z.shape
+    x, y = np.arange(w) - w / 2, np.arange(h) - h / 2      # centered: well conditioned
+    if keep is None:
+        nx, ny = np.full(w, float(h)), np.full(h, float(w))     # pixels per column / row
+        zx, zy = z.sum(0), z.sum(1)                              # sum per column / row
+        sxy = x.sum() * y.sum()
+    else:
+        k = keep.astype(np.float64)
+        nx, ny = k.sum(0), k.sum(1)
+        zk = z * k
+        zx, zy = zk.sum(0), zk.sum(1)
+        sxy = y @ k @ x
+    sx, sy = nx @ x, ny @ y
+    a, b, c = np.linalg.solve([[nx.sum(), sx, sy], [sx, nx @ (x * x), sxy],
+                               [sy, sxy, ny @ (y * y)]], [zx.sum(), zx @ x, zy @ y])
+    return z - ((a + b * x) + c * y[:, None])
+
+
 def _detrended_var(block: np.ndarray) -> tuple[float, float, int]:
     """Mean and variance after removing a best-fit plane (vignetting / screen falloff),
     with 5-sigma clipping of outliers (hot pixels, dust)."""
-    h, w = block.shape
-    yy, xx = np.mgrid[0:h, 0:w]
-    A = np.column_stack([np.ones(block.size), xx.ravel() - w / 2, yy.ravel() - h / 2])
-    z = block.ravel()
-    keep = np.ones(z.size, bool)
+    keep = None                     # None: every pixel
     for _ in range(3):
-        coef, *_ = np.linalg.lstsq(A[keep], z[keep], rcond=None)
-        res = z - A @ coef
-        sd = res[keep].std()
+        res = _subtract_plane(block, keep)
+        kept = res if keep is None else res[keep]
+        sd = kept.std()
         if sd < 1e-6:
             break
         new = np.abs(res) < 5 * sd
-        if new.sum() == keep.sum():
+        if new.sum() == kept.size:
             break
         keep = new
-    return float(z[keep].mean()), float(res[keep].var(ddof=3)), int(keep.sum())
+    if keep is None:
+        return float(block.mean()), float(res.var(ddof=3)), block.size
+    return float(block[keep].mean()), float(res[keep].var(ddof=3)), int(keep.sum())
 
 
 def measure_frame(fr: RawFrame, grid: ChartGrid, fidx: int, sat: Saturation):
@@ -819,15 +855,11 @@ def bracket_pair(prev: dict, cur: dict):
 
 def _plane_residual(block: np.ndarray) -> np.ndarray:
     """Block minus its best-fit plane, with 5-sigma outliers set to 0."""
-    h, w = block.shape
-    yy, xx = np.mgrid[0:h, 0:w]
-    A = np.column_stack([np.ones(block.size), xx.ravel(), yy.ravel()])
-    z = block.ravel().astype(np.float64)
-    res = z - A @ np.linalg.lstsq(A, z, rcond=None)[0]
+    res = _subtract_plane(np.asarray(block, dtype=np.float64))
     sd = res.std()
     if sd > 0:
         res[np.abs(res) > 5 * sd] = 0.0
-    return res.reshape(h, w)
+    return res
 
 
 def noise_texture(prev: dict, cur: dict, step: float) -> list[tuple]:
@@ -970,11 +1002,11 @@ def _plateau(sub: np.ndarray, white: float) -> float | None:
     return None
 
 
-def measure_saturation(metas: list[FrameMeta]) -> Saturation:
-    """Clipping point of one ISO, from its most exposed frame (metas sorted by exposure).
-    A format module's level is used if it has one, unless the data visibly clip lower;
-    otherwise the clipping plateau, else the metadata white level."""
-    hi = load_raw(metas[-1])
+def measure_saturation(metas: list[FrameMeta], hi: RawFrame) -> Saturation:
+    """Clipping point of one ISO, from its most exposed frame `hi` (metas sorted by
+    exposure, hi loaded from metas[-1]). A format module's level is used if it has one,
+    unless the data visibly clip lower; otherwise the clipping plateau, else the metadata
+    white level."""
     sat = _saturation(metas, hi)
     sat.channel_clip = _channel_clips(hi)
     return sat
@@ -1097,19 +1129,26 @@ class IsoResult:
 
 
 def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path | None,
-                camera_dir: Path, sat: Saturation) -> IsoResult:
+                camera_dir: Path) -> IsoResult:
     notes = [n for m in metas for n in m.notes]      # exposure.md overrides
     metas = sorted(metas, key=lambda m: m.ev)
     evs = np.array([m.ev for m in metas])
     ref = int(np.argsort(evs)[(len(evs) - 1) // 2])          # median exposure = 0 EV
     rel_ev = [float(e - evs[ref]) for e in evs]
+    # Each frame is decoded once: the brightest (saturation) and the reference (chart grid)
+    # are kept until the frame loop below measures them.
+    last = len(metas) - 1
+    kept = {last: load_raw(metas[last])}
+    sat = measure_saturation(metas, kept[last])
     apertures = {m.f_number for m in metas}
     print(f"  ISO {iso}: {len(metas)} frames, bracket "
           f"{min(rel_ev):+.2f} .. {max(rel_ev):+.2f} EV "
           f"(shutter {', '.join(_fmt_t(m.exposure_time) for m in metas)}; "
           f"f/{', f/'.join(f'{a:g}' for a in sorted(apertures))})")
 
-    ref_frame = load_raw(metas[ref])
+    if ref not in kept:
+        kept[ref] = load_raw(metas[ref])
+    ref_frame = kept[ref]
     ref_flip = ref_frame.flip
     det, scale = detection_image(ref_frame)
     grid = build_grid(det, scale, margin)
@@ -1132,7 +1171,7 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     stats, pair_rows, steps, prev, texture = [], {}, [], None, []
     frame_blacks, black_note = [], ""
     for fi, m in enumerate(metas):
-        fr = load_raw(m)
+        fr = kept.pop(fi) if fi in kept else load_raw(m)
         if fr.flip != ref_flip:
             raise AnalysisError(
                 f"{m.path.name} has orientation flag {fr.flip} but the reference frame "
@@ -1712,8 +1751,7 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
     results, failed = [], []
     for iso, metas in groups.items():
         try:
-            sat = measure_saturation(sorted(metas, key=lambda m: m.ev))
-            results.append(analyse_iso(iso, metas, margin, debug_dir, camera_dir, sat))
+            results.append(analyse_iso(iso, metas, margin, debug_dir, camera_dir))
         except AnalysisError as e:
             failed.append(f"ISO {iso}: {e}")
             errors.append(f"{camera_dir}, ISO {iso}: {e}")
