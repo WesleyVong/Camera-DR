@@ -50,7 +50,7 @@ from scipy.optimize import least_squares  # noqa: E402
 
 from sensor_formats import handler_for  # noqa: E402
 from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E402
-                                 apply_flip)
+                                 load_libraw)
 
 # --------------------------------------------------------------------------- constants
 
@@ -63,8 +63,9 @@ RAW_EXTENSIONS = {
     ".nef", ".nrw", ".obm", ".orf", ".ori", ".pef", ".ptx", ".pxn", ".qtk", ".raf",
     ".raw", ".rdc", ".rw2", ".rwl", ".rwz", ".sr2", ".srf", ".srw", ".sti", ".x3f",
 }
-# Camera output that is not raw sensor data: such folders are reported and skipped
-PROCESSED_EXTENSIONS = {".tif", ".tiff"}
+# TIFF is only a container: most cameras' TIFFs are processed images, but some (Kodak DCS
+# 520/620 generation) store their raw data in one. is_raw_file lets LibRaw tell them apart.
+TIFF_EXTENSIONS = {".tif", ".tiff"}
 EXPOSURE_SHEET = "exposure.md"   # per-folder exposure table for files without metadata
 
 GRID_COLS = 11          # DR_Grid.jpg layout
@@ -304,16 +305,33 @@ def folder_iso(folder: Path) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def is_raw_file(path: Path) -> bool:
+    """A file to analyse: any RAW extension, or a TIFF that holds raw sensor data. LibRaw
+    identifies a TIFF by its contents and refuses processed images (the RD3000's and the
+    S1 Pro's TIFFs, for example), so a TIFF counts as raw if LibRaw opens it."""
+    ext = path.suffix.lower()
+    if ext in RAW_EXTENSIONS:
+        return True
+    if ext not in TIFF_EXTENSIONS or not path.is_file():
+        return False
+    try:
+        with rawpy.imread(str(path)):
+            return True
+    except rawpy.LibRawError:
+        return False
+
+
 def discover(camera_dir: Path) -> dict[int, list[FrameMeta]]:
     """Return {iso: [frames]} after checking each frame's ISO against its folder name."""
-    files = sorted(p for p in camera_dir.rglob("*") if p.suffix.lower() in RAW_EXTENSIONS)
+    files = sorted(p for p in camera_dir.rglob("*") if is_raw_file(p))
     if not files:
-        tifs = [p for p in camera_dir.rglob("*") if p.suffix.lower() in PROCESSED_EXTENSIONS]
+        tifs = [p for p in camera_dir.rglob("*") if p.suffix.lower() in TIFF_EXTENSIONS]
         if tifs:
             raise AnalysisError(
-                f"{camera_dir} holds only TIFF images ({len(tifs)} files), no RAW files. A "
-                "camera's TIFFs are processed images (demosaiced, usually 8-bit, black "
-                "clipped), not raw sensor data, so dynamic range can't be measured from them.")
+                f"{camera_dir} holds only TIFF images ({len(tifs)} files), no RAW files. "
+                "LibRaw doesn't recognize them as raw data: they are processed images "
+                "(demosaiced, usually 8-bit, black clipped), so dynamic range can't be "
+                "measured from them.")
         raise AnalysisError(f"No RAW files found under {camera_dir}")
     groups: dict[int, list[FrameMeta]] = {}
     mismatches = []
@@ -339,54 +357,13 @@ def discover(camera_dir: Path) -> dict[int, list[FrameMeta]]:
 def load_raw(meta: FrameMeta) -> RawFrame:
     """Load the visible raw data, rotated into the orientation the camera recorded.
     Formats with a module in sensor_formats/ are loaded by it; everything else through
-    LibRaw. Rotating only re-indexes pixels, so the noise statistics are untouched; the
-    CFA pattern is taken from LibRaw's per-pixel color map after the same rotation."""
+    LibRaw (sensor_formats.base.load_libraw)."""
     handler = handler_for(meta.path)
-    if handler is not None:
-        frame = handler.load_raw(meta)
-        _PX_CACHE[meta.path] = frame.sensor_px
-        return frame
-    with rawpy.imread(str(meta.path)) as r:
-        flip = int(r.sizes.flip or 0)
-        # always copy: raw_image_visible is a view into LibRaw's buffer, freed on close
-        raw = np.array(apply_flip(r.raw_image_visible, flip), order="C", copy=True)
-        if raw.ndim != 2:
-            raise AnalysisError(f"{meta.path.name}: raw data has {raw.shape[2]} values per "
-                                "pixel; this format needs a module in sensor_formats/.")
-        pattern = r.raw_pattern
-        if pattern is None:                      # monochrome / linear sensors
-            pattern = np.zeros((1, 1), dtype=int)
-            desc = "L"
-        else:
-            pattern = _visible_pattern(r, flip)
-            desc = r.color_desc.decode()
-        # Name color indices; duplicates (e.g. second G in RGBG) become 'G2'
-        colors, seen = [], {}
-        for ch in desc:
-            seen[ch] = seen.get(ch, 0) + 1
-            colors.append(ch if seen[ch] == 1 else f"{ch}{seen[ch]}")
-        black = np.array(r.black_level_per_channel, dtype=float)
-        s = r.sizes
-        w = s.crop_width or s.width
-        h = s.crop_height or s.height
-        if flip & 4:
-            w, h = h, w
-        return RawFrame(meta, raw, pattern, colors, black, int(r.white_level), (w, h), flip)
-
-
-def _visible_pattern(r: rawpy.RawPy, flip: int) -> np.ndarray:
-    """The n x n CFA tile at the origin of the visible area after apply_flip, i.e.
-    apply_flip(r.raw_colors_visible, flip)[:n, :n], without building LibRaw's color map of
-    every pixel (60 MP on an a7R V). That map is raw_pattern repeated from the raw origin,
-    so only the row and column indices need flipping; broadcast_to keeps them 1-D."""
-    pattern = np.asarray(r.raw_pattern)
-    n = pattern.shape[0]
-    s = r.sizes
-    rows = np.broadcast_to(((np.arange(s.height) + s.top_margin) % n)[:, None],
-                           (s.height, s.width))
-    cols = np.broadcast_to(((np.arange(s.width) + s.left_margin) % n)[None, :],
-                           (s.height, s.width))
-    return pattern[apply_flip(rows, flip)[:n, :n], apply_flip(cols, flip)[:n, :n]]
+    if handler is None:
+        return load_libraw(meta)
+    frame = handler.load_raw(meta)
+    _PX_CACHE[meta.path] = frame.sensor_px
+    return frame
 
 
 def base_color(name: str) -> str:
@@ -1657,8 +1634,8 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
 # --------------------------------------------------------------------------- driver
 
 def is_camera_dir(d: Path) -> bool:
-    """A folder of camera files: RAW, or TIFFs (which are then reported as not raw)."""
-    exts = RAW_EXTENSIONS | PROCESSED_EXTENSIONS
+    """A folder of camera files: RAW, or TIFFs (analysed if raw, else reported)."""
+    exts = RAW_EXTENSIONS | TIFF_EXTENSIONS
     return any(p.suffix.lower() in exts for p in d.glob("*")) or any(
         p.suffix.lower() in exts for p in d.glob("*/*"))
 

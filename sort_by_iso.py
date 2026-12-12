@@ -3,9 +3,9 @@ Sort a camera folder's RAW files into ISO sub-folders based on the ISO in their 
 
     samples/a7rv/DSC0001.ARW  (ISO 100)    ->  samples/a7rv/100/DSC0001.ARW
 
-* Only RAW files directly in the camera folder are sorted (the same extensions
-  dr_analysis.py reads). Companion files with the same name (e.g. DSC0001.JPG,
-  DSC0001.xmp) move together with their RAW.
+* Only RAW files directly in the camera folder are sorted (the same files
+  dr_analysis.py reads, including TIFFs that hold raw data). Companion files with the
+  same name (e.g. DSC0001.JPG, DSC0001.xmp) move together with their RAW.
 * Files without an ISO in their metadata stay where they are and are listed.
 * Nothing is ever overwritten: if the destination already has a file with that name,
   the file is skipped and reported.
@@ -22,25 +22,23 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from dr_analysis import RAW_EXTENSIONS, folder_iso, read_iso
+from dr_analysis import folder_iso, is_raw_file, read_iso
 
 
 def companions(raw: Path) -> list[Path]:
     """Non-RAW files next to `raw` sharing its stem (JPEG preview, XMP sidecar, ...)."""
     return sorted(p for p in raw.parent.iterdir()
                   if p.is_file() and p != raw and p.stem == raw.stem
-                  and p.suffix.lower() not in RAW_EXTENSIONS)
+                  and not is_raw_file(p))
 
 
 def plan(camera_dir: Path, fix: bool):
     """Return (moves [(src, dst_dir, iso)], no_iso [paths], already_ok count)."""
-    candidates = [p for p in camera_dir.iterdir()
-                  if p.is_file() and p.suffix.lower() in RAW_EXTENSIONS]
+    candidates = [p for p in camera_dir.iterdir() if p.is_file() and is_raw_file(p)]
     if fix:
         for d in camera_dir.iterdir():
             if d.is_dir() and folder_iso(d) is not None:
-                candidates += [p for p in d.iterdir()
-                               if p.is_file() and p.suffix.lower() in RAW_EXTENSIONS]
+                candidates += [p for p in d.iterdir() if p.is_file() and is_raw_file(p)]
     moves, no_iso, ok = [], [], 0
     for p in sorted(candidates):
         iso = read_iso(p)
@@ -95,7 +93,7 @@ def sort_camera(camera_dir: Path, dry_run: bool, fix: bool) -> int:
     for d in camera_dir.iterdir():
         if d.is_dir() and folder_iso(d) is not None:
             counts[folder_iso(d)] += sum(1 for p in d.iterdir()
-                                         if p.is_file() and p.suffix.lower() in RAW_EXTENSIONS)
+                                         if p.is_file() and is_raw_file(p))
     if dry_run:
         counts.update(moved)
         for src, _, iso in moves:
