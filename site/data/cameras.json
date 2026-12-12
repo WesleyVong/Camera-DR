@@ -37,6 +37,12 @@
    "debug_isos": []
   },
   {
+   "folder": "a900",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "d1",
    "has_patches": true,
    "has_png": false,
@@ -50,6 +56,12 @@
   },
   {
    "folder": "dcs645m",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dcs720x",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
@@ -140,6 +152,12 @@
   },
   {
    "folder": "sd9",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "slrn",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
