@@ -8,9 +8,18 @@ const SERIES_1 = "#2a78d6", SERIES_2 = "#eb6834";
 // Colors for compared cameras, assigned in this fixed order
 const CAT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const MAX_CMP = CAT.length;
-const MARKER = ["o", "s", "^", "o"];   // R G B L
-const CH_NAMES = ["R", "G", "B", "L"];
 const PDR_SNR = 20;
+
+/* Patch colors are the camera's own CFA codes (R G B, C M Y, layer1..3, L), in the order
+   DRData gives them. Each gets a marker by its position in that order, as in dr_results.png. */
+const MARKERS = ["o", "s", "^", "d"];
+const GLYPH = { o: "○", s: "□", "^": "△", d: "◇" };
+const markerOf = (colors) => Object.fromEntries(colors.map((c, i) => [c, MARKERS[i % MARKERS.length]]));
+const chanLabel = (c) => c.replace(/^layer(\d+)$/, "layer $1");
+// Factor by which the camera multiplied color c in the raw file (dr_summary channel_scale_<c>); 1 if it didn't
+const scaleOf = (r, c) => (r[`channel_scale_${c}`] > 0 ? r[`channel_scale_${c}`] : 1);
+const scaledColors = (r) => Object.keys(r).filter((k) => k.startsWith("channel_scale_") && r[k] > 0)
+  .map((k) => ({ c: k.slice("channel_scale_".length), k: r[k] }));
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -55,7 +64,7 @@ function markDuplicates(cams) {
 }
 
 /* ---------------------------------------------------------------- patch loading */
-const patchStore = {};   // id -> parsed patch groups (or null if unavailable)
+const patchStore = {};   // id -> {colors, isos} from DRData (or null if unavailable)
 function loadPatches(id) {
   return DRData.loadPatchesFor(byId[id]).then((d) => { patchStore[id] = d; return d; });
 }
@@ -82,7 +91,7 @@ const state = {
   mode: "camera",
   cam: null,
   isoOn: new Set(),
-  chan: new Set([0, 1, 2, 3]),
+  chanOff: new Set(),     // color codes hidden in the camera view
   showPts: true,
   showModel: true,
   cmp: [],            // [{id, slot}]
@@ -141,7 +150,7 @@ function selectCamera(id) {
   if (!byId[id]) id = CAMS[0].id;
   state.cam = id;
   state.isoOn = new Set(byId[id].summary.map((r) => r.iso));
-  state.chan = new Set([0, 1, 2, 3]);
+  state.chanOff = new Set();
   const g = byId[id].group;
   $("#make-select").value = g.key;
   $("#cam-select").innerHTML = g.cams.map((c) =>
@@ -183,14 +192,15 @@ function renderCamera(keepView) {
     };
   });
 
-  // channel toggles (only channels present)
-  const present = new Set();
-  if (P) for (const k in P) for (const c of P[k].c) present.add(c);
-  $("#chan-toggles").innerHTML = P ? [...present].sort().map((c) =>
-    `<label><input type="checkbox" data-ch="${c}" ${state.chan.has(c) ? "checked" : ""}> ${CH_NAMES[c]}</label>`).join(" ")
+  // channel toggles (the camera's own colors, with their point markers)
+  const mkOf = P ? markerOf(P.colors) : {};
+  $("#chan-toggles").innerHTML = P ? P.colors.map((c) =>
+    `<label><input type="checkbox" data-ch="${esc(c)}" ${state.chanOff.has(c) ? "" : "checked"}> ${GLYPH[mkOf[c]]} ${esc(chanLabel(c))}</label>`).join(" ")
     : `<span class="hint">${cam.has_patches ? "loading patches…" : "no dr_patches.csv"}</span>`;
+  $("#noise-markers").innerHTML = P && P.colors.length > 1
+    ? `(marker: ${P.colors.map((c) => `${GLYPH[mkOf[c]]} ${esc(chanLabel(c))}`).join(" &nbsp;")})` : "";
   $("#chan-toggles").querySelectorAll("input").forEach((el) => {
-    el.onchange = () => { const c = +el.dataset.ch; el.checked ? state.chan.add(c) : state.chan.delete(c); renderCamera(true); };
+    el.onchange = () => { const c = el.dataset.ch; el.checked ? state.chanOff.delete(c) : state.chanOff.add(c); renderCamera(true); };
   });
 
   // noise panels
@@ -198,24 +208,26 @@ function renderCamera(keepView) {
   rows.forEach((r) => {
     if (!state.isoOn.has(r.iso)) return;
     const col = colorOf[r.iso], sat = r.saturation_dn;
-    const g = P && P[String(r.iso)];
+    const g = P && P.isos[String(r.iso)];
     if (state.showPts && g) {
       const ax = [], ay = [], bx = [], by = [], mk = [], idx = [];
       for (let i = 0; i < g.m.length; i++) {
-        const m = g.m[i], v = g.v[i];
-        if (!(m > 0 && v > 0) || !state.chan.has(g.c[i])) continue;
-        const sd = Math.sqrt(v);
-        ax.push(Math.log2(m / sat)); ay.push(m / sd);
-        bx.push(m); by.push(sd);
-        mk.push(MARKER[g.c[i]]); idx.push(i);
+        const m = g.m[i], v = g.v[i], c = g.c[i];
+        if (!(m > 0 && v > 0) || state.chanOff.has(c)) continue;
+        // colors the camera scaled go back on the fitted color's scale (SNR is unchanged)
+        const sd = Math.sqrt(v), k = scaleOf(r, c);
+        ax.push(Math.log2(m / k / sat)); ay.push(m / sd);
+        bx.push(m / k); by.push(sd / k);
+        mk.push(mkOf[c]); idx.push(i);
       }
       const tip = (i) => {
-        const k = idx[i], f = g.frames[g.f[k]];
-        const m = g.m[k], sd = Math.sqrt(g.v[k]);
-        return `<b>ISO ${r.iso}</b> · ${CH_NAMES[g.c[k]]} · patch ${g.p[k]}<br>
+        const j = idx[i], f = g.frames[g.f[j]], c = g.c[j], k = scaleOf(r, c);
+        const m = g.m[j] / k, sd = Math.sqrt(g.v[j]) / k;
+        return `<b>ISO ${r.iso}</b> · ${esc(chanLabel(c))} · patch ${g.p[j]}<br>
           <span class="k">frame</span> ${esc(f.file)} (${sgn(f.ev_exif)} EV${f.ref ? ", reference" : ""})<br>
           <span class="k">signal</span> ${fmtNum(+m.toPrecision(4))} DN = ${sgn(Math.log2(m / sat), 2)} EV<br>
-          <span class="k">noise σ</span> ${fmtNum(+sd.toPrecision(4))} DN · <span class="k">SNR</span> ${fmtNum(+(m / sd).toPrecision(3))}`;
+          <span class="k">noise σ</span> ${fmtNum(+sd.toPrecision(4))} DN · <span class="k">SNR</span> ${fmtNum(+(m / sd).toPrecision(3))}` +
+          (k !== 1 ? `<br><span class="k">divided by</span> ${k.toFixed(2)} (${esc(chanLabel(c))} scaled in the raw file)` : "");
       };
       const size = many ? 3.5 : 4.5, alpha = many ? 0.45 : 0.55;
       snrL.push({ type: "points", x: ax, y: ay, markers: mk, color: col, size, alpha, hover: tip });
@@ -319,13 +331,36 @@ function renderCamTable(cam, colorOf) {
   });
 
   const r0 = rows[0], diag = diagPx(r0), tp = pdrFloor(r0);
+  // how saturation was found: one source for the camera, or each source with its ISOs
+  const sats = rows.map((r) => r.saturation_dn).filter((v) => v != null);
+  const satLo = Math.min(...sats), satHi = Math.max(...sats);
+  const bySource = new Map();
+  rows.forEach((r) => { const s = r.saturation_source || "source not recorded"; bySource.set(s, [...(bySource.get(s) || []), r.iso]); });
+  const satNote = `Saturation ${thou(satLo)}${satHi - satLo < 1 ? "" : `–${thou(satHi)}`} DN above black (` +
+    (bySource.size === 1 ? esc([...bySource.keys()][0])
+      : [...bySource].map(([s, isos]) => `${esc(s)}: ISO ${isos.join(", ")}`).join("; ")) + ")";
+  // colors the camera scaled in the raw file: the fit uses the color with scale 1 alone
+  // (an ISO whose single-color fit failed has no scales and stays pooled)
+  const scaled = rows.map(scaledColors).find((s) => s.length);
+  const ref = scaled && scaled.find((s) => s.k === 1)?.c;
+  const refIsos = rows.filter((r) => scaledColors(r).length).map((r) => r.iso);
   const notes = [
     `Sensor ${r0.sensor_width_px}×${r0.sensor_height_px} px &nbsp;·&nbsp; CoC = diagonal/${cocDiv(r0)} = ${(diag / cocDiv(r0)).toFixed(2)} px
-     &nbsp;·&nbsp; PDR floor: SNR ${PDR_SNR} at CoC = ${tp.toFixed(2)} per pixel &nbsp;·&nbsp; Saturation ${thou(r0.saturation_dn)} DN above black`,
-    "EDR = log2(saturation / read noise). &nbsp;PDR = log2(saturation / signal at PDR floor). &nbsp;Noise model: σ² = read² + S/gain + (PRNU·S)², all CFA channels pooled.",
+     &nbsp;·&nbsp; PDR floor: SNR ${PDR_SNR} at CoC = ${tp.toFixed(2)} per pixel &nbsp;·&nbsp; ${satNote}`,
+    "EDR = log2(saturation / read noise). &nbsp;PDR = log2(saturation / signal at PDR floor). &nbsp;Noise model: σ² = read² + S/gain + (PRNU·S)², " +
+      (!ref ? "all color channels pooled."
+        : refIsos.length === rows.length ? `fitted to ${esc(chanLabel(ref))} only.`
+        : `fitted to ${esc(chanLabel(ref))} only at ISO ${refIsos.join(", ")}; all color channels pooled at the other ISOs.`),
+  ];
+  if (ref) {
+    const others = scaled.filter((s) => s.c !== ref).map((s) => `${esc(chanLabel(s.c))} ×${s.k.toFixed(2)}`).join(", ");
+    notes.push(`Colors scaled in the raw file: ${others} relative to ${esc(chanLabel(ref))} (same read noise in electrons).
+      They are plotted divided by that factor; saturation is ${esc(chanLabel(ref))}'s own clipping point.`);
+  }
+  notes.push(
     "Pair check: temporal-only fit from adjacent brackets (frame_j − k·frame_i cancels chart texture &amp; PRNU); % difference vs. main fit.",
     `Data: <a href="${esc(cam.path)}/dr_summary.csv">dr_summary.csv</a> (per ISO) and <a href="${esc(cam.path)}/dr_patches.csv">dr_patches.csv</a> (every patch measurement).`,
-  ];
+  );
   if (rows.some((r) => r.read_noise_extrapolated)) notes.push("* read noise extrapolated: darkest measured patch above the noise floor.");
   $("#cam-notes").innerHTML = notes.join("<br>");
 
@@ -471,13 +506,13 @@ function renderCmpSnr(keepView) {
     if (state.cmpPts) {
       const P = patchStore[cam.id];
       if (!P) { loadPatches(cam.id).then((d) => d && state.mode === "compare" && renderCmpSnr(true)); continue; }
-      const gp = P[String(r.iso)];
+      const gp = P.isos[String(r.iso)];
       if (!gp) continue;
-      const ax = [], ay = [], mk = [];
+      const ax = [], ay = [], mk = [], mkOf = markerOf(P.colors);
       for (let i = 0; i < gp.m.length; i++) {
-        const m = gp.m[i], v = gp.v[i];
+        const m = gp.m[i], v = gp.v[i], c = gp.c[i];
         if (!(m > 0 && v > 0)) continue;
-        ax.push(X(m)); ay.push((m / Math.sqrt(v)) * k); mk.push(MARKER[gp.c[i]]);
+        ax.push(X(m / scaleOf(r, c))); ay.push((m / Math.sqrt(v)) * k); mk.push(mkOf[c]);
       }
       pts.push({ type: "points", x: ax, y: ay, markers: mk, color: col, size: 3.5, alpha: 0.35, noAuto: true });
     }

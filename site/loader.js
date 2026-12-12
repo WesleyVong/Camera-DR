@@ -3,8 +3,15 @@
 "use strict";
 
 const DATA_ROOT = "data";
-const COLORS = "RGBL";   // patch color codes; L = monochrome sensor
-const TEXT_COLS = new Set(["camera_folder", "make", "model", "warnings"]);
+const TEXT_COLS = new Set(["camera_folder", "make", "model", "saturation_source", "warnings"]);
+
+/* Patch color codes are whatever the camera's CFA has: R G B, C M Y (Kodak DCS 620x/720x),
+   layer1..3 (Foveon), L (monochrome). Display order: RGB, then CMY, then any other code in
+   natural order, monochrome last. */
+const COLOR_ORDER = ["R", "G", "B", "C", "M", "Y"];
+const colorRank = (c) => { const i = COLOR_ORDER.indexOf(c); return i >= 0 ? i : c === "L" ? 99 : COLOR_ORDER.length; };
+const sortColors = (codes) => codes.sort((a, b) =>
+  colorRank(a) - colorRank(b) || a.localeCompare(b, undefined, { numeric: true }));
 
 /* RFC 4180 CSV -> array of rows (arrays of strings). Handles quoted fields with commas,
    doubled quotes and newlines, and CRLF line ends. */
@@ -57,13 +64,14 @@ function summaryRows(text) {
   }).filter((o) => o.iso != null).sort((a, b) => a.iso - b.iso);
 }
 
-/* dr_patches.csv -> {iso: {frames:[...], f,p,c,m,v: parallel arrays}} */
+/* dr_patches.csv -> {colors: [color codes present, display order],
+                      isos: {iso: {frames:[...], f,p,c,m,v: parallel arrays; c = color code}}} */
 function patchGroups(text) {
   const [head, ...rows] = parseCSV(text);
   const col = Object.fromEntries(head.map((k, j) => [k, j]));
   const need = ["iso", "file", "patch_index", "color", "mean_dn", "variance_dn2"];
   for (const k of need) if (!(k in col)) throw new Error(`dr_patches.csv: missing column ${k}`);
-  const out = {};
+  const out = {}, colors = new Set();
   for (const r of rows) {
     const iso = String(Math.round(Number(r[col.iso])));
     const g = out[iso] || (out[iso] = { frames: [], _fi: new Map(), f: [], p: [], c: [], m: [], v: [] });
@@ -85,12 +93,14 @@ function patchGroups(text) {
     if (m === null || v === null) continue;
     g.f.push(fi);
     g.p.push(Math.round(Number(r[col.patch_index])));
-    g.c.push(Math.max(COLORS.indexOf((r[col.color] || "").trim()), 0));
+    const c = (r[col.color] || "").trim() || "?";
+    colors.add(c);
+    g.c.push(c);
     g.m.push(m);
     g.v.push(v);
   }
   for (const k in out) delete out[k]._fi;
-  return out;
+  return { colors: sortColors([...colors]), isos: out };
 }
 
 /* EXIF make/model, used when camera.json doesn't give them: drop the company suffix
