@@ -10,7 +10,8 @@ the site and the git history small:
     --debug   debug\\iso_<ISO>_patches.jpg (~7 MB per camera; chart-detection overlays)
 Files published earlier that are no longer selected are removed.
 RAW files are never touched. Writes site\\data\\cameras.json, the list of camera folders the page
-reads (a static host can't list directories). Unchanged files are left alone, so a commit only
+reads (a static host can't list directories), with the make and model from each folder's
+camera.json where it has them (only those two fields; camera.json itself is not published). Unchanged files are left alone, so a commit only
 contains what really changed; cameras or files that no longer exist in samples\\ are removed.
 
 Standard library only.
@@ -32,6 +33,8 @@ SITE_DATA = ROOT / "site" / "data"
 
 CAMERA_FILES = ("dr_summary.csv", "dr_patches.csv")
 PNG_FILE = "dr_results.png"
+CAMERA_INFO = "camera.json"       # per-camera make/model/owner/sensor info, written by hand
+INFO_KEYS = ("make", "model")     # the only fields of it that are published
 DEBUG_RE = re.compile(r"iso_(\d+)_patches\.jpg$", re.I)
 
 
@@ -46,11 +49,29 @@ def camera_files(cam_dir: Path, debug: bool = True, png: bool = True) -> dict[st
     return out
 
 
-def camera_entry(folder: str, files) -> dict:
-    """One cameras.json entry. `files` = published names available for this camera."""
+def camera_info(cam_dir: Path) -> dict[str, str]:
+    """make and model from the folder's camera.json, the ones that are filled in. Only these
+    two fields are published, never the file itself: camera.json also holds the owner's name."""
+    path = cam_dir / CAMERA_INFO
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        print(f"warning: {path}: {e}; using the EXIF make and model", file=sys.stderr)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v.strip() for k in INFO_KEYS if isinstance(v := data.get(k), str) and v.strip()}
+
+
+def camera_entry(cam_dir: Path, files) -> dict:
+    """One cameras.json entry. `files` = published names available for this camera.
+    make/model are there only when camera.json has them; the page then falls back to EXIF."""
     debug = sorted(int(m.group(1)) for f in files if (m := DEBUG_RE.search(f)) and f.startswith("debug/"))
     return {
-        "folder": folder,
+        "folder": cam_dir.name,
+        **camera_info(cam_dir),
         "has_patches": "dr_patches.csv" in files,
         "has_png": PNG_FILE in files,
         "debug_isos": debug,
@@ -66,7 +87,8 @@ def scan(samples: Path, debug: bool = True, png: bool = True) -> list[tuple[Path
 
 
 def cameras_json(cams) -> str:
-    return json.dumps({"cameras": [camera_entry(d.name, files) for d, files in cams]}, indent=1) + "\n"
+    return json.dumps({"cameras": [camera_entry(d, files) for d, files in cams]},
+                      indent=1, ensure_ascii=False) + "\n"
 
 
 def publish(samples: Path, out: Path, debug: bool, png: bool) -> int:

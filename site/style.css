@@ -28,6 +28,7 @@ header { margin-bottom: 14px; }
 h1 { font-size: 24px; margin: 0; }
 .sub { color: var(--ink2); margin: 4px 0 0; font-size: 14px; }
 .sub a { color: var(--accent); }
+.pickers { display: flex; gap: 14px; flex-wrap: wrap; }
 .picker { color: var(--ink2); font-size: 14px; }
 select { font: inherit; padding: 3px 6px; border: 1px solid var(--axis); border-radius: 5px; background: var(--surface); color: var(--ink); }
 
@@ -60,6 +61,12 @@ select { font: inherit; padding: 3px 6px; border: 1px solid var(--axis); border-
 .chip.off { color: var(--muted); }
 .chip.off .sw { background: transparent !important; outline: 1px solid var(--axis); }
 .chip.disabled { opacity: .45; cursor: not-allowed; }
+/* compare view: camera chips in one block per make */
+.filter-row.cams-row { align-items: flex-start; }
+.filter-row.cams-row .flabel { padding-top: 4px; }
+.make-groups { display: flex; flex-wrap: wrap; gap: 6px 22px; flex: 1; min-width: 0; }
+.make-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.make-group .make { font-weight: 600; color: var(--ink2); margin-right: 3px; }
 .chip small { color: var(--muted); }
 .mini { font: 12px inherit; font-family: inherit; padding: 3px 9px; border: 1px solid var(--axis); background: var(--surface); border-radius: 5px; cursor: pointer; color: var(--ink2); }
 

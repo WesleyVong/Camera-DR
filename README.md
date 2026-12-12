@@ -112,19 +112,25 @@ GitHub Pages or on localhost.
 | Path | Contents |
 |---|---|
 | `site\index.html`, `app.js`, `plot.js`, `loader.js`, `style.css` | The page: views, canvas charts, CSV loading |
-| `site\data\cameras.json` | List of camera folders. A static host can't list directories, so `publish.py` writes it |
+| `site\data\cameras.json` | List of camera folders, with the make and model from each folder's `camera.json`. A static host can't list directories, so `publish.py` writes it |
 | `site\data\<camera>\` | `dr_summary.csv` and `dr_patches.csv` copied from `samples\` (about 1 MB per camera). `dr_results.png` and `debug\*.jpg` only with `--png` / `--debug`: together they add ~8 MB per camera, and every republish adds them to the git history again |
 | `tools\publish.py` | `samples\` → `site\data\`. Copies only changed files and removes cameras that are gone |
 | `tools\serve.py` | Local server. Live mode builds `cameras.json` on each request and serves only those output files from `samples\` |
 
 The page must be served over http; opening `index.html` as a file shows an error explaining this.
-`samples\` is in `.gitignore`. The page has two views:
+`samples\` is in `.gitignore`.
 
-* **Camera**: the same charts and table as `dr_results.png`. You can toggle ISOs and color
+Cameras are named by the `make` and `model` in `samples\<camera>\camera.json`. Where those are
+missing, the page uses the make and model from the EXIF, and then the folder name. Only these two
+fields reach `cameras.json`; the rest of `camera.json` (owner, sensor details) is never published.
+Cameras are listed by make, then model. Folders of the same camera (`a7rv-12bit`, `a7rv-14bit`)
+are told apart by their folder name. The page has two views:
+
+* **Camera**: pick a make, then a model. The same charts and table as `dr_results.png`. You can toggle ISOs and color
   channels, hover a patch to see its frame, patch number, signal and SNR, and click a table row to
   show only that ISO. Links lead to the CSVs, and to `dr_results.png` and the debug overlays when
   they're available: always in `serve.py` live mode, online only if published with `--png` / `--debug`.
-* **Compare**: up to 8 cameras. Shows DR vs. ISO (EDR solid, PDR dashed), read noise and full well
+* **Compare**: up to 8 cameras, picked from chips grouped by make. None are selected at first. Shows DR vs. ISO (EDR solid, PDR dashed), read noise and full well
   vs. ISO, and SNR curves at one ISO. SNR can be per pixel or normalized to the CoC, against
   EV or electrons. A side-by-side table follows.
 

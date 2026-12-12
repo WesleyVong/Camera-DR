@@ -2,168 +2,224 @@
  "cameras": [
   {
    "folder": "a100",
+   "make": "Sony",
+   "model": "DSLR-A100",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a350",
+   "make": "Sony",
+   "model": "DSLR-A350",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a6400-14bit",
+   "make": "Sony",
+   "model": "ILCE-6400",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a7rv-12bit",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a7rv-14bit",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a7rv-uncompressed",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "a900",
+   "make": "Sony",
+   "model": "DSLR-A900",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "d1",
+   "make": "Nikon",
+   "model": "D1",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "d200",
+   "make": "Nikon",
+   "model": "D200",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dcs620",
+   "make": "Kodak",
+   "model": "DCS 620",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dcs645m",
+   "make": "Kodak",
+   "model": "DCS Pro Back 645M",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dcs720x",
+   "make": "Kodak",
+   "model": "DCS 720x",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dimage-a2",
+   "make": "Konica Minolta",
+   "model": "DiMAGE A2",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dp1s",
+   "make": "Sigma",
+   "model": "DP1s",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "dp2-merrill",
+   "make": "Sigma",
+   "model": "DP2 Merrill",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "iphone18-wide",
+   "make": "Apple",
+   "model": "iPhone 18 Pro",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "IS-Pro",
+   "make": "Fujifilm",
+   "model": "IS Pro",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "istD",
+   "make": "Pentax",
+   "model": "*ist D",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "j1",
+   "make": "Nikon",
+   "model": "1 J1",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "k-x",
+   "make": "Pentax",
+   "model": "K-x",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "km7d",
+   "make": "Konica Minolta",
+   "model": "Maxxum 7D",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "leaf-aptus-22",
+   "make": "Leaf",
+   "model": "Aptus 22",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "nex5",
+   "make": "Sony",
+   "model": "NEX-5C",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "powershot-g7x-2",
+   "make": "Canon",
+   "model": "PowerShot G7 X Mark II",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "rd175",
+   "make": "Minolta",
+   "model": "RD-175",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "sd14",
+   "make": "Sigma",
+   "model": "SD14",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "sd9",
+   "make": "Sigma",
+   "model": "SD9",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
   },
   {
    "folder": "slrn",
+   "make": "Kodak",
+   "model": "DCS Pro SLR/n",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []

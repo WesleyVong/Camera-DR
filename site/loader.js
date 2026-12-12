@@ -93,7 +93,18 @@ function patchGroups(text) {
   return out;
 }
 
-/* All cameras with their summaries. Cameras whose summary fails to load are skipped. */
+/* EXIF make/model, used when camera.json doesn't give them: drop the company suffix
+   ("NIKON CORPORATION" -> "NIKON") and the make repeated in the model ("NIKON D1" -> "D1"). */
+const CORP_SUFFIX = /[\s,]+(corporation|corp\.?|co\.?,?\s*ltd\.?|ltd\.?|inc\.?|company)$/i;
+function exifMakeModel(summary) {
+  const make = (summary.find((s) => s.make)?.make || "").replace(CORP_SUFFIX, "").trim();
+  let model = summary.find((s) => s.model)?.model || "";
+  if (make && model.toLowerCase().startsWith(make.toLowerCase() + " ")) model = model.slice(make.length).trim();
+  return { make, model };
+}
+
+/* All cameras with their summaries. Cameras whose summary fails to load are skipped.
+   make/model: camera.json (via cameras.json), else EXIF; model falls back to the folder name. */
 async function loadCameras() {
   const r = await fetch(`${DATA_ROOT}/cameras.json`, { cache: "no-cache" });
   if (!r.ok) throw new Error(`${DATA_ROOT}/cameras.json: HTTP ${r.status}`);
@@ -103,12 +114,13 @@ async function loadCameras() {
     try {
       const summary = summaryRows(await fetchText(`${path}/dr_summary.csv`));
       if (!summary.length) return null;
+      const exif = exifMakeModel(summary);
       return {
         id: c.folder,
         folder: c.folder,
         path,
-        make: summary.find((s) => s.make)?.make || "",
-        model: summary.find((s) => s.model)?.model || "",
+        make: c.make || exif.make,
+        model: c.model || exif.model || c.folder,
         has_png: !!c.has_png,
         has_patches: !!c.has_patches,
         debug_isos: c.debug_isos || [],

@@ -19,9 +19,40 @@ const sgn = (v, d = 1) => (v == null || !isFinite(v) ? "–" : (v >= 0 ? "+" : "
 const thou = (v) => (v == null || !isFinite(v) ? "–" : Math.round(v).toLocaleString("en-US"));
 const fullStop = (iso) => { const x = Math.log2(iso / 100); return Math.abs(x - Math.round(x)) < 0.05; };
 
-let CAMS = [];          // filled by main() from data/cameras.json + each dr_summary.csv
+let CAMS = [];          // filled by main() from data/cameras.json + each dr_summary.csv, sorted by make, model
 let byId = {};
+let MAKES = [];         // [{key, name, cams}]: CAMS grouped by make, in the same order
 const camName = (c) => [c.make, c.model].filter(Boolean).join(" ") || c.folder;
+// Several folders can be the same camera (a7rv 12-bit / 14-bit / uncompressed): the folder tells them apart
+const modelLabel = (c) => c.model + (c.dup ? ` — ${c.folder}` : "");
+const camLabel = (c) => camName(c) + (c.dup ? ` (${c.folder})` : "");
+
+/* ---------------------------------------------------------------- make / model ordering */
+const NO_MAKE = "Other";
+// plain alphabetical: numeric collation would put ILCE-7RM5 before ILCE-6400
+const cmpText = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
+// by make (cameras without one last), then model, then folder
+const byMakeModel = (a, b) => (!a.make - !b.make) || cmpText(a.make, b.make) || cmpText(a.model, b.model) || cmpText(a.folder, b.folder);
+
+function groupByMake(cams) {
+  const groups = new Map();
+  for (const c of cams) {
+    const key = c.make.toLowerCase();      // "SONY" (EXIF) and "Sony" (camera.json) are one make
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, name: c.make || NO_MAKE, cams: [] }));
+    else if (g.name === g.name.toUpperCase() && c.make !== c.make.toUpperCase()) g.name = c.make;   // prefer "Sony"
+    g.cams.push(c);
+    c.group = g;
+  }
+  return [...groups.values()];
+}
+
+function markDuplicates(cams) {
+  const n = {};
+  const key = (c) => `${c.make}\n${c.model}`.toLowerCase();
+  cams.forEach((c) => { n[key(c)] = (n[key(c)] || 0) + 1; });
+  cams.forEach((c) => { c.dup = n[key(c)] > 1; });
+}
 
 /* ---------------------------------------------------------------- patch loading */
 const patchStore = {};   // id -> parsed patch groups (or null if unavailable)
@@ -95,9 +126,10 @@ function camPlots() {
 }
 
 function initCameraControls() {
-  const sel = $("#cam-select");
-  sel.innerHTML = CAMS.map((c) =>
-    `<option value="${esc(c.id)}">${esc(c.folder)} — ${esc(camName(c))} (${c.summary.length} ISO)</option>`).join("");
+  const makeSel = $("#make-select"), sel = $("#cam-select");
+  makeSel.innerHTML = MAKES.map((g) => `<option value="${esc(g.key)}">${esc(g.name)} (${g.cams.length})</option>`).join("");
+  // a new make opens its first model
+  makeSel.onchange = () => { selectCamera(MAKES.find((g) => g.key === makeSel.value).cams[0].id); writeHash(); };
   sel.onchange = () => { selectCamera(sel.value); writeHash(); };
   $("#iso-all").onclick = () => { state.isoOn = new Set(byId[state.cam].summary.map((r) => r.iso)); renderCamera(true); };
   $("#iso-none").onclick = () => { state.isoOn = new Set(); renderCamera(true); };
@@ -110,6 +142,10 @@ function selectCamera(id) {
   state.cam = id;
   state.isoOn = new Set(byId[id].summary.map((r) => r.iso));
   state.chan = new Set([0, 1, 2, 3]);
+  const g = byId[id].group;
+  $("#make-select").value = g.key;
+  $("#cam-select").innerHTML = g.cams.map((c) =>
+    `<option value="${esc(c.id)}">${esc(modelLabel(c))}</option>`).join("");
   $("#cam-select").value = id;
   renderCamera(false);
   loadPatches(id).then(() => { if (state.cam === id && state.mode === "camera") renderCamera(false); });
@@ -343,12 +379,14 @@ function renderCompare(keepView) {
   cmpPlots();
   const sel = state.cmp.map((c) => byId[c.id]);
 
-  $("#cmp-cams").innerHTML = CAMS.map((c) => {
+  const chip = (c) => {
     const col = cmpColor(c.id);
     const full = !col && state.cmp.length >= MAX_CMP;
-    return `<span class="chip ${col ? "" : "off"} ${full ? "disabled" : ""}" data-id="${esc(c.id)}" title="${esc(camName(c))}">
-      <span class="sw" style="background:${col || "transparent"}"></span>${esc(c.folder)} <small>${esc(c.model || "")}</small></span>`;
-  }).join("");
+    return `<span class="chip ${col ? "" : "off"} ${full ? "disabled" : ""}" data-id="${esc(c.id)}" title="${esc(camName(c))} · folder ${esc(c.folder)}">
+      <span class="sw" style="background:${col || "transparent"}"></span>${esc(c.model)}${c.dup ? ` <small>${esc(c.folder)}</small>` : ""}</span>`;
+  };
+  $("#cmp-cams").innerHTML = MAKES.map((g) =>
+    `<div class="make-group"><span class="make">${esc(g.name)}</span>${g.cams.map(chip).join("")}</div>`).join("");
   $("#cmp-cams").querySelectorAll(".chip").forEach((el) => (el.onclick = () => toggleCmp(el.dataset.id)));
 
   // ISO options: union over selected cameras (all cameras if none selected)
@@ -367,7 +405,7 @@ function renderCompare(keepView) {
   for (const cam of sel) {
     const col = cmpColor(cam.id), rows = cam.summary, isos = rows.map((r) => r.iso);
     const edr = rows.map((r) => r.engineering_dr_ev), pdr = rows.map((r) => r.photographic_dr_ev);
-    const tip = (i) => `<b>${esc(cam.folder)}</b> · ISO ${isos[i]}<br><span class="k">${esc(camName(cam))}</span><br>
+    const tip = (i) => `<b>${esc(camLabel(cam))}</b> · ISO ${isos[i]}<br>
       <span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${nrTip(rows[i])}`;
     const nr = rows.map(isNR);
     if (state.cmpMetric !== "pdr") {
@@ -382,9 +420,10 @@ function renderCompare(keepView) {
   plots.cdr.setOpts({ ...xOpts, home: isFinite(lo) ? { y: [Math.max(0, Math.floor(lo) - 1), Math.ceil(hi) + 1] } : {} });
   plots.cdr.setData({ layers }, keepView);
   $("#cmp-legend").innerHTML = sel.map((cam) => `<span class="item">${swatchLine(cmpColor(cam.id), false)}${
-    state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(cam.folder)} <span class="muted">${esc(camName(cam))}</span></span>`).join("")
-    + (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
-    + (sel.length ? `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}` : "");
+    state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(camLabel(cam))}</span>`).join("")
+    + (!sel.length ? `<span class="item muted">Select cameras above to compare them.</span>`
+      : (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
+        + `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}`);
 
   // read noise and full well vs ISO
   const metricLayers = (key, unit, digits) => sel.map((cam) => {
@@ -392,7 +431,7 @@ function renderCompare(keepView) {
     return {
       type: "line", x: rows.map((r) => r.iso), y: rows.map((r) => r[key]), color: cmpColor(cam.id),
       pointMarkers: true, markerSize: 6,
-      hover: (i) => `<b>${esc(cam.folder)}</b> · ISO ${rows[i].iso}<br>${digits === 0 ? thou(rows[i][key]) : fx(rows[i][key], digits)} ${unit}`,
+      hover: (i) => `<b>${esc(camLabel(cam))}</b> · ISO ${rows[i].iso}<br>${digits === 0 ? thou(rows[i][key]) : fx(rows[i][key], digits)} ${unit}`,
     };
   });
   plots.cread.setOpts(xOpts);
@@ -425,7 +464,7 @@ function renderCmpSnr(keepView) {
     const y = S.map((s) => (s / Math.sqrt(modelVar(r, s))) * k);
     layers.push({
       type: "line", x: S.map(X), y, color: col, width: 2,
-      hover: (i) => `<b>${esc(cam.folder)}</b> · ${approx}ISO ${r.iso} · model<br>
+      hover: (i) => `<b>${esc(camLabel(cam))}</b> · ${approx}ISO ${r.iso} · model<br>
         <span class="k">signal</span> ${sgn(Math.log2(S[i] / sat), 2)} EV = ${fmtNum(+(S[i] * g).toPrecision(3))} e⁻<br>
         <span class="k">SNR</span> ${fmtNum(+y[i].toPrecision(3))} ${coc ? "(CoC)" : "(per pixel)"}`,
     });
@@ -452,15 +491,15 @@ function renderCmpSnr(keepView) {
 function renderCmpTable() {
   const sel = state.cmp.map((c) => byId[c.id]);
   $("#cmp-table-sub").textContent = `(at ISO ${state.cmpIso}; ≈ marks the nearest available ISO)`;
-  const head = ["Camera", "Model", "Sensor", "ISO", "Read (e⁻)", "Gain (e⁻/DN)", "Full well (e⁻)", "EDR (EV)", "PDR (EV)", "Best PDR (EV)", "Base ISO range"];
+  const head = ["Make", "Model", "Sensor", "ISO", "Read (e⁻)", "Gain (e⁻/DN)", "Full well (e⁻)", "EDR (EV)", "PDR (EV)", "Best PDR (EV)", "Base ISO range"];
   const body = sel.map((cam) => {
     const r = nearestRow(cam, state.cmpIso);
     const best = cam.summary.reduce((a, b) => ((b.photographic_dr_ev ?? -1) > (a.photographic_dr_ev ?? -1) ? b : a));
     const mp = (r.sensor_width_px * r.sensor_height_px) / 1e6;
     const isos = cam.summary.map((x) => x.iso);
-    return `<tr data-id="${esc(cam.id)}" title="Open ${esc(cam.folder)} in the camera view">
-      <td class="l"><span class="sw" style="background:${cmpColor(cam.id)}"></span>${esc(cam.folder)}</td>
-      <td class="l">${esc(camName(cam))}</td>
+    return `<tr data-id="${esc(cam.id)}" title="Open ${esc(camLabel(cam))} in the camera view">
+      <td class="l"><span class="sw" style="background:${cmpColor(cam.id)}"></span>${esc(cam.group.name)}</td>
+      <td class="l">${esc(modelLabel(cam))}</td>
       <td>${r.sensor_width_px}×${r.sensor_height_px} (${mp.toFixed(1)} MP)</td>
       <td>${r.iso !== state.cmpIso ? "≈ " : ""}${r.iso}</td>
       <td>${fx(r.read_noise_e)}</td>
@@ -514,19 +553,16 @@ async function main() {
     console.error(e);
     $("#nodata-detail").textContent = String(e.message || e);
   }
+  CAMS.sort(byMakeModel);
+  MAKES = groupByMake(CAMS);
+  markDuplicates(CAMS);
   byId = Object.fromEntries(CAMS.map((c) => [c.id, c]));
   $("#loading").hidden = true;
   if (!CAMS.length) { $("#nodata").hidden = false; return; }
   initCameraControls();
   initCompareControls();
   document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); writeHash(); }));
-  const mode = readHash();
-  if (!state.cmp.length) {
-    // default comparison: the cameras with the most ISOs, up to three
-    [...CAMS].sort((a, b) => b.summary.length - a.summary.length).slice(0, 3)
-      .forEach((c, slot) => state.cmp.push({ id: c.id, slot }));
-  }
-  setMode(mode);
+  setMode(readHash());
   writeHash();
 }
 
