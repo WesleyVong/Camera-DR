@@ -61,9 +61,12 @@ select { font: inherit; padding: 3px 6px; border: 1px solid var(--axis); border-
 .chip.off { color: var(--muted); }
 .chip.off .sw { background: transparent !important; outline: 1px solid var(--axis); }
 .chip.disabled { opacity: .45; cursor: not-allowed; }
+/* a label beside a control that takes several lines (ISO chips + All/None, camera chips by make) */
+.filter-row.multi { align-items: flex-start; }
+.filter-row.multi > .flabel { padding-top: 4px; }
+.stack { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.stack > .filter-row { padding: 0; }
 /* compare view: camera chips in one block per make */
-.filter-row.cams-row { align-items: flex-start; }
-.filter-row.cams-row .flabel { padding-top: 4px; }
 .make-groups { display: flex; flex-wrap: wrap; gap: 6px 22px; flex: 1; min-width: 0; }
 .make-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .make-group .make { font-weight: 600; color: var(--ink2); margin-right: 3px; }

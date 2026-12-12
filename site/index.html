@@ -29,12 +29,16 @@
   </header>
 
   <section class="filters">
-    <div class="filter-row">
+    <div class="filter-row multi">
       <span class="flabel">ISO</span>
-      <div id="iso-chips" class="chips"></div>
-      <button class="mini" id="iso-all">All</button>
-      <button class="mini" id="iso-none">None</button>
-      <span class="hint">click to toggle · Shift+click to show only that ISO</span>
+      <div class="stack">
+        <div id="iso-chips" class="chips"></div>
+        <div class="filter-row">
+          <button class="mini" id="iso-all">All</button>
+          <button class="mini" id="iso-none">None</button>
+          <span class="hint">click to toggle · Shift+click to show only that ISO</span>
+        </div>
+      </div>
     </div>
     <div class="filter-row">
       <span class="flabel">Show</span>
@@ -52,7 +56,7 @@
       <div id="p-snr"></div>
     </section>
     <section class="panel">
-      <h2>Noise vs. signal <span class="muted">(marker: ○ R &nbsp;□ G &nbsp;△ B)</span></h2>
+      <h2>Noise vs. signal <span class="muted" id="noise-markers"></span></h2>
       <div id="p-noise"></div>
     </section>
   </div>
@@ -78,7 +82,7 @@
   </header>
 
   <section class="filters">
-    <div class="filter-row cams-row"><span class="flabel">Cameras</span><div id="cmp-cams" class="make-groups"></div></div>
+    <div class="filter-row multi"><span class="flabel">Cameras</span><div id="cmp-cams" class="make-groups"></div></div>
     <div class="filter-row">
       <span class="flabel">DR</span>
       <label><input type="radio" name="cmp-metric" value="both" checked> both</label>

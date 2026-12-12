@@ -78,6 +78,7 @@ function sprite(color, marker, size, alpha) {
   g.beginPath();
   if (marker === "s") g.rect(o - r * 0.85, o - r * 0.85, r * 1.7, r * 1.7);
   else if (marker === "^") { g.moveTo(o, o - r); g.lineTo(o + r, o + r * 0.8); g.lineTo(o - r, o + r * 0.8); g.closePath(); }
+  else if (marker === "d") { g.moveTo(o, o - r); g.lineTo(o + r * 0.8, o); g.lineTo(o, o + r); g.lineTo(o - r * 0.8, o); g.closePath(); }
   else g.arc(o, o, r, 0, Math.PI * 2);
   g.fill();
   c._off = (size + 2) / 2;
@@ -133,7 +134,7 @@ class Plot {
   iy(v) { return this.o.yLog ? 10 ** v : v; }
 
   /* line layers may set crosses:[bool] to draw "×" instead of "●" at those points (pointMarkers)
-     layers: [{type:'points'|'line', x:[], y:[], color, size, alpha, marker | markers:[],
+     layers: [{type:'points'|'line', x:[], y:[], color, size, alpha, marker | markers:[] ('o' 's' '^' 'd'),
                width, dash, hover:(i)=>html, pointMarkers:bool}]
      hlines: [{y, dash, label}], labels: [{x, y, text, dy}] */
   setData({ layers = [], hlines = [], labels = [] }, keepView = false) {

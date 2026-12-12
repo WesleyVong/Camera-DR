@@ -80,7 +80,9 @@ Missing values (e.g. a measurement that wasn't possible) are left empty. All sig
 
 **`dr_patches.csv`**: `iso`, `file`, `exposure_time_s`, `f_number`, `rel_ev_exif`,
 `rel_ev_measured`, `is_reference_frame`, `patch_row`, `patch_col`, `patch_index` (0–76, row
-by row from the top left), `color`, `mean_dn`, `variance_dn2`, `noise_dn`, `snr`,
+by row from the top left), `color` (the sensor's own colors: `R`/`G`/`B`; `C`/`M`/`Y` on
+Kodak's CMY sensors such as the DCS 720x; `layer1`–`layer3` on Foveon; `L` on monochrome),
+`mean_dn`, `variance_dn2`, `noise_dn`, `snr`,
 `signal_rel_saturation_ev`, `n_pixels`. Means and variances are as measured, in the raw
 file's DN. For a scaled color, `signal_rel_saturation_ev` uses its mean divided by
 `channel_scale_<color>`.
@@ -128,7 +130,8 @@ are told apart by their folder name. The page has two views:
 
 * **Camera**: pick a make, then a model. The same charts and table as `dr_results.png`. You can toggle ISOs and color
   channels, hover a patch to see its frame, patch number, signal and SNR, and click a table row to
-  show only that ISO. Links lead to the CSVs, and to `dr_results.png` and the debug overlays when
+  show only that ISO. Each of the camera's colors has its own point marker, and colors the camera
+  scaled in the raw file are plotted divided by their `channel_scale`, as in `dr_results.png`. Links lead to the CSVs, and to `dr_results.png` and the debug overlays when
   they're available: always in `serve.py` live mode, online only if published with `--png` / `--debug`.
 * **Compare**: up to 8 cameras, picked from chips grouped by make. None are selected at first. Shows DR vs. ISO (EDR solid, PDR dashed), read noise and full well
   vs. ISO, and SNR curves at one ISO. SNR can be per pixel or normalized to the CoC, against

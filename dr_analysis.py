@@ -1409,6 +1409,20 @@ def _iso_colors(n):
     return [SEQ_BLUE[i] for i in idx]
 
 
+COLOR_ORDER = ["R", "G", "B", "C", "M", "Y"]
+PATCH_MARKERS = ["o", "s", "^", "D"]
+MARKER_GLYPH = {"o": "○", "s": "□", "^": "△", "D": "◇"}
+
+
+def plot_colors(colors) -> list[str]:
+    """Patch colors in display order: R G B, then C M Y (Kodak DCS 620x/720x), then any other
+    code in natural order (Foveon layer1..3), monochrome L last. Same order as the viewer."""
+    def key(c):
+        rank = COLOR_ORDER.index(c) if c in COLOR_ORDER else 99 if c == "L" else len(COLOR_ORDER)
+        return rank, [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", c)]
+    return sorted(colors, key=key)
+
+
 def _full_stop(iso: int) -> bool:
     """True for ISOs on the full-stop scale (100, 200, 400, ... 12800, 25600, also 50, 64...)."""
     x = math.log2(iso / 100)
@@ -1429,7 +1443,9 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     n = len(results)
     many = n > 10
     colors = _iso_colors(n)
-    markers = {"R": "o", "G": "s", "B": "^", "L": "o"}
+    # marker by each color's position in the camera's own colors (RGB, CMY, Foveon layers)
+    chans = plot_colors({st.color for r in results for st in r.stats})
+    markers = {c: PATCH_MARKERS[i % len(PATCH_MARKERS)] for i, c in enumerate(chans)}
     isos = np.array([r.iso for r in results])
     labeled = {i for i in isos if _full_stop(i)} | {isos[0], isos[-1]} if many else set(isos)
 
@@ -1457,7 +1473,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     for res, col in zip(results, colors):
         s = np.array([st.mean for st in res.stats])
         v = np.array([st.var for st in res.stats])
-        for ch in sorted({st.color for st in res.stats}):
+        for ch in plot_colors({st.color for st in res.stats}):
             sel = np.array([st.color == ch for st in res.stats]) & (s > 0)
             k = res.scale_of(ch)        # scaled colors back on the fitted color's scale
             ax_snr.scatter(np.log2(s[sel] / k / res.sat_dn), s[sel] / np.sqrt(v[sel]),
@@ -1496,7 +1512,8 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     ax_noise.set_yscale("log")
     ax_noise.set_xlabel("Signal above black (DN)", color=INK_2)
     ax_noise.set_ylabel("Noise σ (DN)", color=INK_2)
-    ax_noise.set_title("Noise vs. signal   (marker: ○ R  □ G  △ B)",
+    legend = "  ".join(f"{MARKER_GLYPH[markers[c]]} {c}" for c in chans)
+    ax_noise.set_title("Noise vs. signal" + (f"   (marker: {legend})" if len(chans) > 1 else ""),
                        color=INK, fontsize=11, loc="left")
 
     if many:
