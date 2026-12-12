@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+import rawpy
 
 
 class AnalysisError(RuntimeError):
@@ -73,6 +74,55 @@ def apply_flip(a: np.ndarray, flip: int) -> np.ndarray:
     if flip & 4:
         a = a.swapaxes(0, 1)            # rows <-> columns; keeps a trailing layer axis
     return a
+
+
+def load_libraw(meta) -> RawFrame:
+    """The visible raw data as LibRaw describes it, rotated into the orientation the camera
+    recorded: used for every file without a format module, and by modules that correct only
+    part of LibRaw's data. Rotating only re-indexes pixels, so the noise statistics are
+    untouched; the CFA pattern is taken from LibRaw's per-pixel color map after the same
+    rotation."""
+    with rawpy.imread(str(meta.path)) as r:
+        flip = int(r.sizes.flip or 0)
+        # always copy: raw_image_visible is a view into LibRaw's buffer, freed on close
+        raw = np.array(apply_flip(r.raw_image_visible, flip), order="C", copy=True)
+        if raw.ndim != 2:
+            raise AnalysisError(f"{meta.path.name}: raw data has {raw.shape[2]} values per "
+                                "pixel; this format needs a module in sensor_formats/.")
+        pattern = r.raw_pattern
+        if pattern is None:                      # monochrome / linear sensors
+            pattern = np.zeros((1, 1), dtype=int)
+            desc = "L"
+        else:
+            pattern = _visible_pattern(r, flip)
+            desc = r.color_desc.decode()
+        # Name color indices; duplicates (e.g. second G in RGBG) become 'G2'
+        colors, seen = [], {}
+        for ch in desc:
+            seen[ch] = seen.get(ch, 0) + 1
+            colors.append(ch if seen[ch] == 1 else f"{ch}{seen[ch]}")
+        black = np.array(r.black_level_per_channel, dtype=float)
+        s = r.sizes
+        w = s.crop_width or s.width
+        h = s.crop_height or s.height
+        if flip & 4:
+            w, h = h, w
+        return RawFrame(meta, raw, pattern, colors, black, int(r.white_level), (w, h), flip)
+
+
+def _visible_pattern(r: rawpy.RawPy, flip: int) -> np.ndarray:
+    """The n x n CFA tile at the origin of the visible area after apply_flip, i.e.
+    apply_flip(r.raw_colors_visible, flip)[:n, :n], without building LibRaw's color map of
+    every pixel (60 MP on an a7R V). That map is raw_pattern repeated from the raw origin,
+    so only the row and column indices need flipping; broadcast_to keeps them 1-D."""
+    pattern = np.asarray(r.raw_pattern)
+    n = pattern.shape[0]
+    s = r.sizes
+    rows = np.broadcast_to(((np.arange(s.height) + s.top_margin) % n)[:, None],
+                           (s.height, s.width))
+    cols = np.broadcast_to(((np.arange(s.width) + s.left_margin) % n)[None, :],
+                           (s.height, s.width))
+    return pattern[apply_flip(rows, flip)[:n, :n], apply_flip(cols, flip)[:n, :n]]
 
 
 def soft_clip(hi: RawFrame, lo: RawFrame):

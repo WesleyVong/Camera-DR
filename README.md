@@ -5,7 +5,8 @@ from bracketed RAW photos of `DR_Grid.jpg` displayed on a monitor. Nothing camer
 is hard-coded: black level, white level, CFA layout and sensor resolution come from each RAW
 file (via rawpy/LibRaw), and ISO, shutter and aperture from its metadata (or from an
 `exposure.md` for cameras that don't record them). Every RAW format LibRaw can decode is
-picked up.
+picked up, including raw files stored as TIFFs (Kodak DCS 520/620 generation). LibRaw
+tells those apart from processed TIFFs by their contents.
 
 ## Setup (once)
 
@@ -46,7 +47,7 @@ Options:
 Errors don't stop the run. An ISO that fails (for example, the chart isn't found) is
 reported and left out of that camera's outputs; the other ISOs are still analyzed. A
 camera that fails as a whole (an ISO mismatch, no ISO analysable, or a folder holding only
-TIFFs, which are processed images and not raw data) is reported and skipped. All errors
+processed TIFFs, which LibRaw doesn't recognize as raw data) is reported and skipped. All errors
 are listed again at the end, and the script then exits with code 1.
 
 ### CSV columns
@@ -306,6 +307,7 @@ extensions there.
 |---|---|---|
 | `x3f.py` | Sigma `.X3F` (Foveon) | Each pixel has three stacked photodiodes, so each layer is measured as its own channel (`layer1`–`layer3`) at the true per-layer resolution. LibRaw's black and white levels for these files are fixed per-model guesses, but the black offset changes from shot to shot. The module decodes the file's CAMF calibration block (a port of the [Kalpanika x3f tools](https://github.com/Kalpanika/x3f)) and, like Sigma's converter, measures the black level in every frame on the dark-shielded areas the camera declares (the mean of each area, then the median over the areas, so one deviating area can't shift it). The clipping level comes from the same block (`SaturationLevel`, `RawSaturationLevel` or `ImageDepth`, depending on the model). Foveon data clip softly (clipped pixels spread over a range of values), so the brightest frame is also compared with the next one; where the data stop scaling with exposure below the declared level, that lower level is used. |
 | `superccd.py` | Fujifilm SuperCCD `.RAF` (S3 Pro, IS Pro, …); other `.RAF` files go through LibRaw | The photosites sit on a 45°-rotated grid. LibRaw stores them as rows of that grid, already upright but sampled twice as densely across as down, and its "visible" area is sized for the rendered image, which cuts off part of every row. The module measures the full stored area with LibRaw's color pattern, and reports the sensor as the equivalent square-pixel image (same photosite count) for the photographic-DR circle of confusion. Where the data clip softly below the white level (the IS Pro at ISO 100), that level is used. Only the stored layout seen on the IS Pro is supported; the other one raises an error. |
+| `kodak_tiff.py` | Kodak DCS raw `.TIF` (DCS 520/620 generation); other raw TIFFs go through LibRaw | These cameras store their raw data in a TIFF. LibRaw decodes it, but takes the black level from a fixed per-model table (177 DN for the DCS 620). The data aren't black-subtracted, and their real black is lower and changes from frame to frame: 94–102 DN on the DCS 620 sample, jumping by about 8 DN between consecutive frames at some ISOs. The module uses the black the camera records for every frame in its Kodak maker note (`BlackLevelTop`). The companion `BlackLevelBottom` value picks up light in exposed frames, and the sensor has no masked pixels to measure on instead. With LibRaw's 177 DN, the DCS 620 read noise came out 0.8 DN high, DR about 0.4 EV low, and the chart wasn't found at two ISOs. Kodak `.DCR` files carry the same tags, but their data are already black-subtracted, so they go through LibRaw; a TIFF whose darkest pixels lie far below the recorded black is refused for the same reason. |
 
 ## Notes / limitations
 

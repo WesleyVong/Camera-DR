@@ -13,7 +13,12 @@ found) and used instead. A format module provides:
     saturation(metas, brightest_frame) -> Saturation | None        (optional)
         clipping level of one ISO; metas are sorted by exposure, brightest last.
         Without it, or when it returns None, the generic detection in dr_analysis.py is
-        used. Shared helpers (soft_clip, apply_flip) are in base.py.
+        used. Shared helpers (load_libraw, soft_clip, apply_flip) are in base.py;
+        load_libraw is the generic LibRaw reader, for a module that corrects only part
+        of LibRaw's data.
+
+TIFFs reach a module only if LibRaw recognizes them as raw (dr_analysis.is_raw_file);
+processed TIFFs are never analysed.
 
 Raise base.AnalysisError for anything that should stop the analysis of a file.
 To support a new format, add a module here and its extensions to HANDLERS.
@@ -27,6 +32,8 @@ from pathlib import Path
 HANDLERS = {
     ".x3f": "x3f",          # Sigma Foveon: per-frame black from the CAMF dark shields
     ".raf": "superccd",     # Fujifilm SuperCCD: diagonal photosite layout
+    ".tif": "kodak_tiff",   # Kodak DCS raw in a TIFF: per-frame black from the maker note
+    ".tiff": "kodak_tiff",
 }
 
 
