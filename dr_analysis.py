@@ -12,9 +12,10 @@ For every ISO the script
   3. finds the 11 x 7 patch grid on the reference (median-exposure) frame,
   4. measures mean signal and noise of every patch, per CFA color (or Foveon layer), in
      every frame directly on the un-demosaiced raw data (no resampling, no white balance),
-  5. fits the sensor noise model  var(S) = read^2 + S/gain + (prnu*S)^2  (all in DN),
+  5. fits the sensor noise model  var(S) = read^2 + S/gain + (prnu*S)^2  (all in DN; all
+     colors pooled, or for a stacked-layer sensor the mean of the per-layer models),
   6. derives
-       Engineering DR  = log2(saturation / read_noise)                 (SNR = 1 floor)
+       Engineering DR  = log2(saturation / read_noise)                 (read-noise floor)
        Photographic DR = log2(saturation / S20)  where S20 is the signal at which the
                          SNR, normalized to a circle of confusion of diagonal/1442
                          (Bill Claff / photonstophotos.net definition), equals 20.
@@ -46,7 +47,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import rawpy  # noqa: E402
 from scipy.ndimage import gaussian_filter1d, map_coordinates  # noqa: E402
-from scipy.optimize import least_squares  # noqa: E402
+from scipy.optimize import least_squares, nnls  # noqa: E402
 
 from sensor_formats import handler_for  # noqa: E402
 from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E402
@@ -859,9 +860,12 @@ def noise_texture(prev: dict, cur: dict, step: float) -> list[tuple]:
             continue
         ratios = []
         for b in (2, 4):
+            # ddof=3 on both: the plane removed from D takes 3 degrees of freedom out of the
+            # n/b^2 bin means as well as out of the n pixels, which would otherwise pull the
+            # ratio of white noise below 1 on small blocks (0.82 at 16 x 16 pixels)
             h, w = D.shape[0] // b * b, D.shape[1] // b * b
-            ratios.append(b * b * D[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3)).var()
-                          / D[:h, :w].var())
+            ratios.append(b * b * D[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3))
+                          .var(ddof=3) / D[:h, :w].var(ddof=3))
         out.append((float(cur[k].mean()),
                     float((D[:, 1:] * D[:, :-1]).mean() / v),
                     float((D[1:] * D[:-1]).mean() / v), *ratios))
@@ -920,19 +924,31 @@ def flag_noise_reduction(results: list) -> str:
     return ""
 
 
-def fit_pairs(rows) -> tuple[float, float]:
-    """Fit var(D) = read^2 (1 + K^2) + (S_cur + K^2 S_prev) / gain  (relative least squares,
-    MAD outlier rejection). Returns (read noise DN, gain e-/DN) or nans."""
+def fit_pairs(rows) -> tuple[float, float, float]:
+    """Fit var(D) = read^2 (1 + K^2) + (S_cur + K^2 S_prev) / gain + (leak * S_cur)^2
+    (non-negative relative least squares, MAD outlier rejection).
+
+    The first two terms are the temporal noise of both frames. `leak` is the fraction of the
+    signal's fixed pattern (chart and monitor texture) that didn't cancel in D: the frames
+    don't line up (camera movement), the exposure ratio varies across the frame (monitor
+    flicker), or the raw values don't scale exactly with exposure. Without this term a leak
+    would be taken for shot noise and bias the gain. Returns (read noise DN, gain e-/DN,
+    leak) or nans."""
+    nan = float("nan")
     if len(rows) < 8:
-        return float("nan"), float("nan")
+        return nan, nan, nan
     si, sj, K, vd = np.array(rows).T
     keep = (si > 0.2) & (vd > 0)
     sol = None
     for _ in range(5):
         if keep.sum() < 8:
             break
-        A = np.column_stack([1 + K ** 2, sj + K ** 2 * si])
-        sol, *_ = np.linalg.lstsq(A[keep] / vd[keep, None], np.ones(keep.sum()), rcond=None)
+        A = np.column_stack([1 + K ** 2, sj + K ** 2 * si, sj ** 2])
+        W = A[keep] / vd[keep, None]
+        scale = np.linalg.norm(W, axis=0)            # columns span ~7 decades
+        scale[scale == 0] = 1.0
+        sol, _ = nnls(W / scale, np.ones(keep.sum()))
+        sol = sol / scale
         pred = A @ sol
         with np.errstate(invalid="ignore", divide="ignore"):
             r = np.log(vd / pred)
@@ -942,8 +958,8 @@ def fit_pairs(rows) -> tuple[float, float]:
             break
         keep = new
     if sol is None or sol[0] <= 0 or sol[1] <= 0:
-        return float("nan"), float("nan")
-    return math.sqrt(sol[0]), 1.0 / sol[1]
+        return nan, nan, nan
+    return math.sqrt(sol[0]), 1.0 / sol[1], math.sqrt(sol[2])
 
 
 def _clip_plateau(fr: RawFrame) -> float | None:
@@ -1012,12 +1028,21 @@ def _saturation(metas: list[FrameMeta], hi: RawFrame) -> Saturation:
 
 # --------------------------------------------------------------------------- noise model
 
+# A noise fit in which shot noise never carries this share of the variance anywhere in the
+# measured signal range found no shot noise: the data aren't linear raw (or are heavily
+# processed), so the gain, and everything in electrons, can't be measured. Measured: 0.000 for
+# the nonlinear Minolta RD-175. Every other fit of the sample cameras reaches at least 0.11
+# (DP2 Merrill ISO 6400, layer2, whose gain is poorly determined but not zero), most 0.3 or more.
+SHOT_SHARE_MIN = 0.05
+
+
 @dataclass
 class NoiseFit:
     read_var: float       # DN^2
     inv_gain: float       # DN per electron  (shot-noise slope)
     prnu: float           # fractional
     ok: bool
+    degenerate: bool = False    # no shot noise in the data (see SHOT_SHARE_MIN)
 
     def var(self, s):
         s = np.asarray(s, float)
@@ -1033,7 +1058,18 @@ class NoiseFit:
 
     @property
     def gain_e_per_dn(self) -> float:
-        return 1.0 / self.inv_gain if self.inv_gain > 0 else float("nan")
+        """nan if the fit found no shot noise (degenerate): the gain isn't measurable then."""
+        return 1.0 / self.inv_gain if self.inv_gain > 0 and not self.degenerate else float("nan")
+
+    def shot_share(self, lo: float, hi: float) -> float:
+        """Largest share of the variance that shot noise carries for signals in [lo, hi] DN.
+        S/gain over the total is largest at S = read / prnu (read noise and PRNU are equal
+        there), so that point, clipped to the range, is the maximum."""
+        if not (hi > lo > 0) or not self.inv_gain > 0:
+            return 0.0
+        peak = self.read_noise / self.prnu if self.prnu > 0 else math.inf
+        x = min(max(peak, lo), hi)
+        return float(self.inv_gain * x / self.var(x))
 
     def signal_at_snr(self, t: float) -> float:
         """Solve s / sqrt(var(s)) = t for s (smallest positive root)."""
@@ -1046,19 +1082,72 @@ class NoiseFit:
 
 
 def fit_noise(s: np.ndarray, v: np.ndarray) -> NoiseFit:
-    good = (s > 0.5) & (v > 0)
+    """Fit var(S) = read^2 + S/gain + (prnu*S)^2 to patch means s and variances v (DN), in
+    log variance with a robust loss. Patches at or just below black (where the black level's
+    own noise puts the mean) are the purest read-noise data, so they are kept, with S clamped
+    at 0 in the model. The fit is marked degenerate when it finds no shot noise
+    (SHOT_SHARE_MIN)."""
+    good = np.isfinite(s) & (v > 0)
     s, v = s[good], v[good]
     if s.size < 6:
         return NoiseFit(float("nan"), float("nan"), float("nan"), False)
-    x0 = np.log([max(v.min(), 1e-3), max(np.median(v / s), 1e-6), 1e-6])
+    sp = np.maximum(s, 0.0)
+    lit = s > 0.5
+    k0 = float(np.median(v[lit] / s[lit])) if lit.any() else 1.0
+    x0 = np.log([max(v.min(), 1e-3), max(k0, 1e-6), 1e-6])
 
     def resid(x):
         a, k, p2 = np.exp(x)
-        return np.log(a + k * s + p2 * s * s) - np.log(v)
+        return np.log(a + k * sp + p2 * sp * sp) - np.log(v)
 
     r = least_squares(resid, x0, loss="soft_l1", f_scale=0.1)
     a, k, p2 = np.exp(r.x)
-    return NoiseFit(float(a), float(k), float(math.sqrt(p2)), bool(r.success))
+    fit = NoiseFit(float(a), float(k), float(math.sqrt(p2)), bool(r.success))
+    if lit.any():
+        fit.degenerate = fit.shot_share(float(s[lit].min()), float(s.max())) < SHOT_SHARE_MIN
+    return fit
+
+
+def mean_fit(fits: list[NoiseFit]) -> NoiseFit:
+    """The mean of several noise models, as one model of the same form: their variances
+    averaged at every signal (mean read^2, mean 1/gain, mean prnu^2). Used for stacked-layer
+    sensors, whose layers differ in gain and read noise."""
+    return NoiseFit(float(np.mean([f.read_var for f in fits])),
+                    float(np.mean([f.inv_gain for f in fits])),
+                    float(math.sqrt(np.mean([f.prnu ** 2 for f in fits]))),
+                    all(f.ok for f in fits), any(f.degenerate for f in fits))
+
+
+def snr1_crossing(s: np.ndarray, v: np.ndarray) -> float:
+    """Signal (DN) at which the patches' own SNR crosses 1, without the noise model: a
+    straight line fitted to log SNR against log signal over the patches with SNR 0.5-2,
+    accepted only with at least 3 patches on each side of 1. nan if the data don't cross."""
+    pos = (s > 0) & (v > 0)
+    ls = np.log2(s[pos])
+    lq = ls - 0.5 * np.log2(v[pos])
+    near = np.abs(lq) <= 1
+    if (lq[near] < 0).sum() < 3 or (lq[near] > 0).sum() < 3:
+        return float("nan")
+    b, a = np.polyfit(ls[near], lq[near], 1)
+    return float(2 ** (-a / b)) if b > 0 else float("nan")
+
+
+# Bracket nonlinearity: the measured bracket is a consistent multiple of the EXIF one
+NONLINEAR_SLOPE = 0.10      # slope (measured / EXIF) off 1 by more than this ...
+NONLINEAR_RESID = 0.15      # ... with every frame within this many EV of slope * EXIF
+
+
+def bracket_slope(rel_ev, measured_ev) -> tuple[float, float]:
+    """Slope of the measured bracket against the EXIF one, through the reference frame, and
+    the largest deviation (EV) of any frame from that line. A raw response proportional to
+    exposure gives 1; DN ~ exposure^g gives g. nans with fewer than 3 measured frames besides
+    the reference or a bracket narrower than 2 EV."""
+    e, m = np.asarray(rel_ev, float), np.asarray(measured_ev, float)
+    ok = np.isfinite(m) & (e != 0)
+    if ok.sum() < 3 or np.ptp(e[ok]) < 2:
+        return float("nan"), float("nan")
+    b = float((m[ok] * e[ok]).sum() / (e[ok] ** 2).sum())
+    return b, float(np.abs(m[ok] - b * e[ok]).max())
 
 
 # --------------------------------------------------------------------------- per-ISO run
@@ -1084,12 +1173,16 @@ class IsoResult:
     sat_source: str = ""            # how the saturation level was found
     edr: float = float("nan")
     pdr: float = float("nan")
-    edr_measured: float = float("nan")  # direct SNR=1 crossing from data (nan if not reached)
+    edr_measured: float = float("nan")  # log2(sat / SNR=1 crossing of the data), nan if not reached
+    edr_snr1: float = float("nan")      # the same from the noise model, for the same colors
     read_extrapolated: bool = False
-    pair_read: float = float("nan")     # bracket-pair (texture-free) cross-check
+    bracket_slope: float = float("nan")  # measured bracket / EXIF bracket (1 = linear response)
+    pair_read: float = float("nan")     # bracket-pair (temporal-only) cross-check
     pair_gain: float = float("nan")
+    pair_leak: float = float("nan")     # fixed pattern left in the frame differences (fraction)
     n_fit: int = 0                  # patch measurements in the fit
-    fit_color: str = ""             # the one color the fit uses ("" = all colors pooled)
+    fit_color: str = ""             # the one color the fit uses ("" = all colors)
+    noise_model: str = ""           # "pooled", "layer mean" or "<color> only"
     warnings: list[str] = field(default_factory=list)
     # factor by which the camera multiplied each color in the raw file, relative to fit_color
     # (empty unless apply_channel_scaling found scaled colors)
@@ -1103,6 +1196,14 @@ class IsoResult:
     def scale_of(self, color: str) -> float:
         """Factor by which the camera multiplied `color` in the raw file (1 if it didn't)."""
         return self.channel_scale.get(color, 1.0)
+
+    @property
+    def dark_fpn(self) -> float:
+        """Dark fixed-pattern noise (DN): the part of the single-frame read noise that the
+        bracket-pair differences cancel (banding, DSNU). 0 if the two agree."""
+        if not (np.isfinite(self.pair_read) and self.fit is not None):
+            return float("nan")
+        return math.sqrt(max(self.fit.read_var - self.pair_read ** 2, 0.0))
 
 
 def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path | None,
@@ -1189,11 +1290,12 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     res = IsoResult(iso, metas, rel_ev, measured, ref, stats, sat, pair_rows, channel_fit,
                     notes, black, summarize_texture(texture), layered)
     fit_dr(res)
-    print(f"         {res.n_fit} patch measurements | read {res.fit.read_noise:.2f} DN | "
-          f"gain {res.fit.gain_e_per_dn:.3f} e-/DN | sat {res.sat_dn:.0f} DN | "
-          f"EDR {res.edr:.2f} EV | PDR {res.pdr:.2f} EV")
+    print(f"         {res.n_fit} patch measurements ({res.noise_model}) | read "
+          f"{res.fit.read_noise:.2f} DN | gain {res.fit.gain_e_per_dn:.3f} e-/DN | sat "
+          f"{res.sat_dn:.0f} DN | EDR {res.edr:.2f} EV | PDR {res.pdr:.2f} EV")
     print(f"         measured bracket {', '.join(f'{x:+.2f}' for x in measured)} EV | "
-          f"pair check: read {res.pair_read:.2f} DN, gain {res.pair_gain:.3f} e-/DN")
+          f"pair check: read {res.pair_read:.2f} DN, gain {res.pair_gain:.3f} e-/DN, "
+          f"leak {res.pair_leak:.2%}")
     tx = res.texture
     if tx:
         print(f"         noise texture: neighbor corr {tx['corr_h']:+.3f} / {tx['corr_v']:+.3f} "
@@ -1203,10 +1305,32 @@ def analyse_iso(iso: int, metas: list[FrameMeta], margin: float, debug_dir: Path
     return res
 
 
+# Bracket-pair read noise or gain differing from the main fit by this gets a warning. The pair
+# fit's leak (fixed pattern left in the frame differences) gets none: its own term keeps it out
+# of the gain, and it is common (up to ~2% on cameras with sensor or lens stabilization, which
+# moves between frames even on a tripod) without biasing anything. It is in dr_summary.csv.
+PAIR_TOL = 0.10
+
+
+def _pair_check(groups: list[list]) -> tuple[float, float, float]:
+    """fit_pairs on each group of bracket-pair rows, combined like mean_fit (mean read^2,
+    mean 1/gain, mean leak^2): one group for a pooled or one-color fit, one per layer for a
+    stacked-layer sensor. nans if any group can't be fitted."""
+    fits = np.array([fit_pairs(rows) for rows in groups], float).reshape(-1, 3)
+    if not len(fits) or not np.isfinite(fits).all():
+        return float("nan"), float("nan"), float("nan")
+    r, g, leak = fits.T
+    return (math.sqrt(np.mean(r ** 2)), 1.0 / float(np.mean(1.0 / g)),
+            math.sqrt(np.mean(leak ** 2)))
+
+
 def fit_dr(res: IsoResult, color: str | None = None) -> None:
     """Fit the noise model of one ISO and derive EDR, PDR and the fit checks, into `res`.
 
-    color=None: all colors pooled, against the ISO's saturation (measure_saturation).
+    color=None: all colors, against the ISO's saturation (measure_saturation): pooled into one
+    fit, or for a stacked-layer sensor (Foveon) the mean of the per-layer fits (mean_fit),
+    since its layers differ in gain and read noise and one pooled fit would follow whichever
+    layer the robust loss doesn't treat as outliers.
     color='G' (say): that color alone, against its own clipping point, for cameras that scale
     the other colors in the raw file (apply_channel_scaling).
     Raises AnalysisError, leaving `res` unchanged, if the fit fails."""
@@ -1214,7 +1338,6 @@ def fit_dr(res: IsoResult, color: str | None = None) -> None:
     warnings = list(res.notes)
     if color is None:
         stats = res.stats
-        pair_rows = [row for rows in res.pair_rows.values() for row in rows]
     else:
         clip = res.sat.channel_clip.get(color, float("nan"))
         if math.isfinite(clip):
@@ -1225,19 +1348,47 @@ def fit_dr(res: IsoResult, color: str | None = None) -> None:
         # patches the pooled level let through can sit on this color's (lower) clip
         stats = [st for st in res.stats if st.color == color
                  and st.mean + 4 * math.sqrt(max(st.var, 0.0)) < sat_dn]
-        pair_rows = res.pair_rows.get(color, [])
+    colors = [color] if color else sorted({st.color for st in stats})
     s = np.array([st.mean for st in stats])
     v = np.array([st.var for st in stats])
-    fit = fit_noise(s, v)
+    of = {c: np.array([st.color == c for st in stats], bool) for c in colors}
+
+    layer_fits = None                   # per-layer fits whose mean is the model (Foveon)
+    if color is None and res.layered:
+        layer_fits = {c: res.channel_fit.get(c) for c in colors}
+        if not all(f is not None and f.ok and np.isfinite(f.read_var)
+                   for f in layer_fits.values()):
+            layer_fits = None
+            warnings.append("not every layer could be fitted on its own; the noise model "
+                            "pools all layers")
+    if layer_fits:
+        fit, noise_model = mean_fit(list(layer_fits.values())), "layer mean"
+        pair_groups = [res.pair_rows.get(c, []) for c in colors]
+    else:
+        fit = fit_noise(s, v)
+        noise_model = f"{color} only" if color else "pooled"
+        pair_groups = [res.pair_rows.get(color, [])] if color else \
+            [[row for rows in res.pair_rows.values() for row in rows]]
     if not fit.ok or not np.isfinite(fit.read_var):
         raise AnalysisError(f"ISO {res.iso}: noise model fit failed ({len(stats)} valid "
                             f"{color + ' ' if color else ''}patches).")
 
     if color is None:
-        g = [x for x in res.channel_gain.values() if np.isfinite(x)]
-        if len(g) > 1 and (max(g) / min(g) > 1.2):
-            warnings.append("per-channel gains differ by >20% (camera may scale channels "
-                            "digitally; pooled fit may be biased)")
+        cf = {c: f for c, f in res.channel_fit.items() if np.isfinite(f.read_var)}
+        g = [f.gain_e_per_dn for f in cf.values() if np.isfinite(f.gain_e_per_dn)]
+        rd = [f.read_noise for f in cf.values()]
+        if (len(g) > 1 and max(g) / min(g) > 1.2) or (len(rd) > 1 and max(rd) / min(rd) > 1.2):
+            per = ", ".join(f"{c} {f.read_noise:.2f} DN / {f.gain_e_per_dn:.3g} e-/DN"
+                            for c, f in sorted(cf.items()))
+            warnings.append(
+                f"the layers differ by >20% in read noise or gain ({per}); the noise model, EDR "
+                "and PDR use the mean of the per-layer models" if layer_fits else
+                f"per-channel read noise or gain differ by >20% ({per}); the camera may scale "
+                "colors in the raw file, and the pooled fit may be biased")
+    if fit.degenerate:
+        warnings.append(f"no shot noise found: the noise doesn't grow with the signal (shot noise "
+                        f"never reaches {SHOT_SHARE_MIN:.0%} of the variance), so these aren't "
+                        "linear raw data; the gain and all values in electrons are left out")
 
     edr = math.log2(sat_dn / fit.read_noise)
     diag = math.hypot(*frames_px(res.frames))
@@ -1245,42 +1396,63 @@ def fit_dr(res: IsoResult, color: str | None = None) -> None:
     s20 = fit.signal_at_snr(t)
     pdr = math.log2(sat_dn / s20) if s20 > 0 else float("nan")
 
-    # direct (model-free) SNR = 1 crossing if the data reach that low
-    order = np.argsort(s)
-    snr = s[order] / np.sqrt(v[order])
-    edr_measured = float("nan")
-    if snr.size and snr.min() < 1 < snr.max():
-        k = int(np.argmax(snr >= 1))
-        if k > 0:
-            x0, x1 = math.log2(max(s[order][k - 1], 1e-6)), math.log2(s[order][k])
-            y0, y1 = snr[k - 1], snr[k]
-            sx = 2 ** (x0 + (1 - y0) * (x1 - x0) / (y1 - y0))
-            edr_measured = math.log2(sat_dn / sx)
+    # SNR = 1 point. EDR is measured to the read-noise floor; the SNR = 1 point lies higher
+    # because shot noise adds to the read noise there, by 0.7 EV at 1 e- read noise. The data's
+    # own crossing (per color, then averaged in EV) is checked against the model's. For a
+    # stacked-layer sensor both are means over the layers, each layer against its own fit.
+    meas = [math.log2(sat_dn / x) for x in (snr1_crossing(s[of[c]], v[of[c]]) for c in colors)
+            if np.isfinite(x)]
+    edr_measured = float(np.mean(meas)) if meas else float("nan")
+    edr_snr1 = float(np.mean([math.log2(sat_dn / f.signal_at_snr(1.0))
+                              for f in (layer_fits.values() if layer_fits else [fit])]))
 
-    read_extrapolated = bool(v.min() > 2.0 * fit.read_var)
+    if layer_fits:      # any layer whose darkest patch is far above its own floor
+        read_extrapolated = any(v[of[c]].min() > 2.0 * layer_fits[c].read_var
+                                for c in colors if of[c].any())
+    else:
+        read_extrapolated = bool(v.min() > 2.0 * fit.read_var)
     if read_extrapolated:
         warnings.append("darkest patch is well above the read-noise floor; read noise "
                         "(and EDR) are extrapolated from the model")
-    for e, m, meta in zip(res.rel_ev, res.measured_ev, res.frames):
-        if np.isfinite(m) and abs(m - e) > 0.35:
-            warnings.append(f"{meta.path.name}: EXIF bracket {e:+.2f} EV but measured "
-                            f"{m:+.2f} EV (monitor flicker, shutter error or movement?)")
-    pair_read, pair_gain = fit_pairs(pair_rows)
-    if np.isfinite(pair_read) and np.isfinite(pair_gain):
-        dr_ = abs(pair_read / fit.read_noise - 1)
-        dg_ = abs(pair_gain / fit.gain_e_per_dn - 1)
-        if dr_ > 0.10 or dg_ > 0.10:
-            warnings.append(f"bracket-pair check disagrees with the main fit (read "
-                            f"{pair_read:.2f} vs {fit.read_noise:.2f} DN, gain "
-                            f"{pair_gain:.3f} vs {fit.gain_e_per_dn:.3f} e-/DN): chart texture or "
-                            "camera movement between frames may bias the result")
+
+    slope, dev = bracket_slope(res.rel_ev, res.measured_ev)
+    if np.isfinite(slope) and abs(slope - 1) > NONLINEAR_SLOPE and dev < NONLINEAR_RESID:
+        warnings.append(f"the measured bracket is {slope:.2f}x the EXIF bracket in every frame: "
+                        f"the raw data aren't proportional to exposure (DN ~ exposure^{slope:.2f}),"
+                        " but the noise model, gain and DR assume they are")
+    else:
+        for e, m, meta in zip(res.rel_ev, res.measured_ev, res.frames):
+            if np.isfinite(m) and abs(m - e) > 0.35:
+                warnings.append(f"{meta.path.name}: EXIF bracket {e:+.2f} EV but measured "
+                                f"{m:+.2f} EV (monitor flicker, shutter error or movement?)")
+
+    pair_read, pair_gain, pair_leak = _pair_check(pair_groups)
+    if np.isfinite(pair_read):
+        if pair_read < (1 - PAIR_TOL) * fit.read_noise:
+            fpn = math.sqrt(fit.read_var - pair_read ** 2)
+            warnings.append(f"dark fixed-pattern noise: the read noise is {pair_read:.2f} DN "
+                            f"between frames (temporal) but {fit.read_noise:.2f} DN within one "
+                            f"frame, so {fpn:.2f} DN of it is fixed pattern (banding, DSNU); EDR "
+                            "and PDR include it")
+        elif pair_read > (1 + PAIR_TOL) * fit.read_noise:
+            warnings.append(f"the bracket-pair (temporal) read noise {pair_read:.2f} DN exceeds "
+                            f"the single-frame {fit.read_noise:.2f} DN: the frame differences "
+                            "don't cancel cleanly, or the model is off at the dark end")
+        gain = fit.gain_e_per_dn
+        if np.isfinite(gain) and abs(pair_gain / gain - 1) > PAIR_TOL:
+            warnings.append(f"the bracket-pair (temporal) gain {pair_gain:.3f} e-/DN differs from "
+                            f"the noise model's {gain:.3f}: the shot noise between frames doesn't "
+                            "match the noise within one frame (processed raw data, or a fixed "
+                            "pattern growing with the signal)")
     else:
         warnings.append("bracket-pair check could not be computed")
 
     res.fit, res.sat_dn, res.sat_source = fit, sat_dn, sat_source
-    res.edr, res.pdr, res.edr_measured = edr, pdr, edr_measured
-    res.read_extrapolated, res.pair_read, res.pair_gain = read_extrapolated, pair_read, pair_gain
-    res.n_fit, res.fit_color, res.warnings = len(stats), color or "", warnings
+    res.edr, res.pdr, res.edr_measured, res.edr_snr1 = edr, pdr, edr_measured, edr_snr1
+    res.read_extrapolated, res.bracket_slope = read_extrapolated, slope
+    res.pair_read, res.pair_gain, res.pair_leak = pair_read, pair_gain, pair_leak
+    res.n_fit, res.fit_color, res.noise_model = len(stats), color or "", noise_model
+    res.warnings = warnings
 
 
 # Colors the camera multiplies in the raw file. Unscaled cameras show per-color gain ratios
@@ -1300,7 +1472,8 @@ def channel_scaling(results: list[IsoResult]) -> tuple[str, dict[str, float]] | 
     Returns (reference color, {other color: scale factor}), the reference being the least
     amplified color, or None if no color is scaled by SCALE_MIN or more."""
     use = [r for r in results if not r.layered and len(r.channel_fit) > 1
-           and all(np.isfinite(f.read_var) and f.inv_gain > 0 for f in r.channel_fit.values())]
+           and all(np.isfinite(f.read_var) and np.isfinite(f.gain_e_per_dn)
+                   for f in r.channel_fit.values())]
     if not use:
         return None
     colors = sorted(set.intersection(*(set(r.channel_fit) for r in use)))
@@ -1578,9 +1751,9 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
             f"{min(r.rel_ev):+.1f} … {max(r.rel_ev):+.1f}  ({len(r.frames)})",
             f"{min(meas):+.1f} … {max(meas):+.1f}" if len(meas) > 1 else "–",
             f"{r.fit.read_noise:.2f}" + ("*" if r.read_extrapolated else ""),
-            f"{g:.3f}",
-            f"{r.fit.read_noise * g:.2f}",
-            f"{r.sat_dn * g:,.0f}",
+            f"{g:.3f}" if np.isfinite(g) else "–",      # nan: no shot noise in the data
+            f"{r.fit.read_noise * g:.2f}" if np.isfinite(g) else "–",
+            f"{r.sat_dn * g:,.0f}" if np.isfinite(g) else "–",
             f"{pct(r.pair_read, r.fit.read_noise)} / {pct(r.pair_gain, g)}",
             f"{r.edr:.2f}",
             f"{r.pdr:.2f}",
@@ -1598,7 +1771,10 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
 
     ax_notes.axis("off")
     sats = [r.sat_dn for r in results]
-    fit_colors = {r.fit_color for r in results}
+    models = {r.noise_model for r in results}
+    model_note = {"pooled": "all color channels pooled.",
+                  "layer mean": "the mean of the per-layer models (the layers differ in gain "
+                                "and read noise)."}
     scaled = next((r for r in results if r.channel_scale), None)
     notes = [
         f"Sensor {w}×{h} px  ·  CoC = diagonal/{COC_DIVISOR:g} = {diag / COC_DIVISOR:.2f} px  ·  "
@@ -1609,9 +1785,8 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
          else "Saturation differs by ISO; values and how each was found: dr_summary.csv"),
         "EDR = log2(saturation / read noise).  PDR = log2(saturation / signal at PDR floor).  "
         "Noise model: σ² = read² + S/gain + (PRNU·S)², " +
-        (f"fitted to {fit_colors.pop()} only." if len(fit_colors) == 1 and "" not in fit_colors
-         else "all color channels pooled." if fit_colors == {""}
-         else "fitted per ISO as listed in dr_summary.csv."),
+        ("fitted per ISO as listed in dr_summary.csv." if len(models) > 1
+         else model_note.get(next(iter(models)), f"fitted to {next(iter(models))}.")),
     ]
     if scaled is not None:
         ref = scaled.fit_color
@@ -1675,14 +1850,15 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
     summary = camera_dir / "dr_summary.csv"
     cols = ["camera_folder", "make", "model", "iso", "n_frames",
             "bracket_exif_min_ev", "bracket_exif_max_ev",
-            "bracket_measured_min_ev", "bracket_measured_max_ev",
-            "black_level_dn", "saturation_dn", "saturation_source", "read_noise_dn",
-            "gain_e_per_dn", "prnu",
+            "bracket_measured_min_ev", "bracket_measured_max_ev", "bracket_slope",
+            "black_level_dn", "saturation_dn", "saturation_source", "noise_model",
+            "read_noise_dn", "gain_e_per_dn", "prnu",
             "read_noise_e", "full_well_e",
             "engineering_dr_ev", "photographic_dr_ev", "engineering_dr_measured_ev",
+            "engineering_dr_snr1_ev",
             "pdr_signal_dn", "pdr_snr_per_pixel", "coc_divisor", "sensor_width_px",
-            "sensor_height_px", "pair_read_noise_dn", "pair_gain_e_per_dn",
-            "read_noise_extrapolated", "n_patch_measurements",
+            "sensor_height_px", "pair_read_noise_dn", "pair_gain_e_per_dn", "pair_leak",
+            "dark_fpn_dn", "read_noise_extrapolated", "n_patch_measurements",
             "noise_corr_h", "noise_corr_v", "noise_bin2_ratio", "noise_bin4_ratio",
             "noise_reduction"]
     chans = sorted({c for r in results for c in r.channel_gain})
@@ -1698,12 +1874,14 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                 camera_dir.name, meta0.make, meta0.model, r.iso, len(r.frames),
                 _num(min(r.rel_ev)), _num(max(r.rel_ev)),
                 _num(min(meas)) if meas else "", _num(max(meas)) if meas else "",
-                _num(r.black), _num(r.sat_dn), r.sat_source, _num(r.fit.read_noise), _num(g),
+                _num(r.bracket_slope),
+                _num(r.black), _num(r.sat_dn), r.sat_source, r.noise_model,
+                _num(r.fit.read_noise), _num(g),
                 _num(r.fit.prnu), _num(r.fit.read_noise * g), _num(r.sat_dn * g),
-                _num(r.edr), _num(r.pdr), _num(r.edr_measured),
+                _num(r.edr), _num(r.pdr), _num(r.edr_measured), _num(r.edr_snr1),
                 _num(r.fit.signal_at_snr(t_pdr)), _num(t_pdr), _num(float(COC_DIVISOR)),
-                w, h, _num(r.pair_read), _num(r.pair_gain),
-                int(r.read_extrapolated), r.n_fit,
+                w, h, _num(r.pair_read), _num(r.pair_gain), _num(r.pair_leak),
+                _num(r.dark_fpn), int(r.read_extrapolated), r.n_fit,
                 *[_num(r.texture.get(k, float("nan"))) for k in
                   ("corr_h", "corr_v", "bin2", "bin4")],
                 int(bool(r.nr_flag)) if r.texture else "",
@@ -1758,7 +1936,7 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
     if scaling:
         print(f"  NOTE: {scaling}")
         for r in results:
-            print(f"    ISO {r.iso}: {r.n_fit} {r.fit_color or 'pooled'} patch measurements | "
+            print(f"    ISO {r.iso}: {r.n_fit} {r.noise_model} patch measurements | "
                   f"read {r.fit.read_noise:.2f} DN | gain {r.fit.gain_e_per_dn:.3f} e-/DN | "
                   f"sat {r.sat_dn:.0f} DN | EDR {r.edr:.2f} EV | PDR {r.pdr:.2f} EV | "
                   f"pair check: read {r.pair_read:.2f} DN, gain {r.pair_gain:.3f} e-/DN")

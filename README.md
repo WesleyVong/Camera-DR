@@ -61,15 +61,20 @@ Missing values (e.g. a measurement that wasn't possible) are left empty. All sig
 | `camera_folder`, `make`, `model`, `iso`, `n_frames` | Identification |
 | `bracket_exif_min_ev` / `_max_ev` | Bracket range from shutter and aperture (relative to the median exposure) |
 | `bracket_measured_min_ev` / `_max_ev` | The same, measured from the images |
+| `bracket_slope` | Measured bracket divided by the EXIF bracket (1 for raw data proportional to exposure; see *How it works*, step 7) |
 | `black_level_dn`, `saturation_dn` | Black level (raw, of the median-exposure frame) and clipping point (DN above black) |
 | `saturation_source` | How the clipping point was found (see *How it works*, step 4) |
-| `read_noise_dn`, `gain_e_per_dn`, `prnu` | Fitted noise model: σ² = read² + S/gain + (PRNU·S)² |
-| `read_noise_e`, `full_well_e` | Read noise and saturation in electrons |
+| `noise_model` | What the noise model was fitted to: `pooled` (all colors), `layer mean` (stacked-layer sensors) or `<color> only` (cameras that scale colors); see step 5 |
+| `read_noise_dn`, `gain_e_per_dn`, `prnu` | Fitted noise model: σ² = read² + S/gain + (PRNU·S)². The gain is empty if the data show no shot noise |
+| `read_noise_e`, `full_well_e` | Read noise and saturation in electrons (empty without a gain) |
 | `engineering_dr_ev`, `photographic_dr_ev` | The two DR results |
-| `engineering_dr_measured_ev` | SNR = 1 crossing read straight from the data, without the model (empty if the data never reach SNR 1) |
+| `engineering_dr_measured_ev` | Saturation over the signal where the patches' own SNR crosses 1, without the model (empty if the data never reach SNR 1) |
+| `engineering_dr_snr1_ev` | The same from the noise model. This is the value to compare `engineering_dr_measured_ev` with: both include shot noise at the floor, which `engineering_dr_ev` leaves out |
 | `pdr_signal_dn`, `pdr_snr_per_pixel`, `coc_divisor` | Signal at the photographic DR floor, the per-pixel SNR that floor corresponds to, and the CoC divisor used |
 | `sensor_width_px`, `sensor_height_px` | Active sensor size |
 | `pair_read_noise_dn`, `pair_gain_e_per_dn` | Bracket-pair (temporal-only) check |
+| `pair_leak` | Fixed pattern left over in the bracket-pair differences, as a fraction of the signal (0 when the frames cancel exactly) |
+| `dark_fpn_dn` | Dark fixed-pattern noise: √(read² − pair read²), the part of the read noise that is the same in every frame (banding, DSNU) |
 | `read_noise_extrapolated` | 1 if the darkest patch never reached the read-noise floor |
 | `n_patch_measurements` | Number of patch measurements used in the fit |
 | `noise_corr_h`, `noise_corr_v`, `noise_bin2_ratio`, `noise_bin4_ratio` | Spatial structure of the temporal noise (see *How it works*, step 8) |
@@ -252,8 +257,21 @@ includes a ready-to-fill table listing that folder's files. Format:
    that scale colors in the raw file; see step 5).
 5. **Noise model.** `σ² = read² + S/gain + (PRNU·S)²` in DN, fitted to all colors pooled.
    All photosites share one gain, and the pink chart puts R/B and G at different levels,
-   which widens the coverage. Per-channel gains are also fitted, with a warning if they
-   disagree.
+   which widens the coverage. The fit is robust (outliers weigh less) and works on the log of
+   the variance, so dark and bright patches count alike. Patches at black, whose mean is
+   only noise around 0, are kept: they measure the read noise most directly. Each color is
+   also fitted on its own, with a warning if the colors' read noise or gain differ by more
+   than 20%.
+
+   If shot noise never reaches 5% of the variance anywhere in the measured range, the data
+   show no shot noise at all. Such data aren't linear raw (the Minolta RD-175's are not), so
+   the gain and the values in electrons are left empty, with a warning.
+
+   **Stacked-layer sensors (Foveon).** The three layers are separate photodiodes that differ
+   in gain and read noise (on the DP2 Merrill, 1.0 to 3.3 DN). A pooled fit would follow
+   whichever layers the robust fit doesn't treat as outliers. So each layer is fitted on its
+   own and the noise model is their mean: the layers' variances averaged at every signal
+   (mean read², mean 1/gain, mean PRNU²). The pair check (step 7) is combined the same way.
 
    **Scaled colors.** Some cameras multiply colors in the raw file before writing it (a
    white balance applied digitally or as a separate analog gain per color, e.g. the Nikon
@@ -275,7 +293,11 @@ includes a ready-to-fill table listing that folder's files. Format:
    too high. The scale factors are written to `dr_summary.csv`, and the plot shows the
    scaled colors divided by their factor.
 6. **Dynamic range.**
-   * **Engineering DR** = `log2(saturation / read noise)`, where SNR = 1.
+   * **Engineering DR** = `log2(saturation / read noise)`, measured to the read-noise floor.
+     The signal where SNR = 1 lies higher, since shot noise adds to the read noise there:
+     by 0.7 EV at 1 e⁻ read noise, 0.25 EV at 3 e⁻, 0.07 EV at 10 e⁻. The CSV gives both
+     that point from the model and the crossing read straight from the patches, so the two
+     can be compared like for like.
    * **Photographic DR** (Bill Claff / photonstophotos.net) = `log2(saturation / S₂₀)`, where
      S₂₀ is the signal at which SNR **normalized to a circle of confusion of diagonal/1442**
      reaches 20. Per pixel that is SNR = 20 · 1442 / diagonal_px (2.52 for a 61 MP sensor).
@@ -283,17 +305,34 @@ includes a ready-to-fill table listing that folder's files. Format:
 7. **Bracket checks.**
    * *Measured bracket:* exposure steps measured from the patch means, compared with the
      metadata.
-     A warning appears above 0.35 EV.
+     A warning appears above 0.35 EV. If every frame sits on one line whose slope is off 1
+     by more than 0.10 (within 0.15 EV per frame), the raw values aren't proportional to
+     exposure (DN ∝ exposureᵍ, with g the slope; 0.66 on the RD-175). That is reported once
+     instead of a warning per frame.
    * *Pair check:* `frame_j − k·frame_i` from adjacent brackets cancels everything that
      scales with exposure (chart and monitor texture, PRNU), leaving pure temporal noise.
      Read noise and gain are refitted from these differences and compared with the main fit.
-     A warning appears above 10%.
+     A difference above 10% gets a warning:
+     * *Read noise lower than the main fit's:* dark fixed-pattern noise (banding, DSNU). It is
+       the same in every frame, so the differences cancel it. A single frame contains it, and
+       so do EDR and PDR. It is reported in `dark_fpn_dn`.
+     * *Gain different:* the shot noise between frames doesn't match the noise within one
+       frame.
+
+     The refit has a third term, `(leak·S)²`, for fixed pattern that didn't cancel: frames
+     that moved, monitor flicker, or raw values that don't scale exactly with exposure.
+     Without it, such a leak would be taken for shot noise and bias the gain. The leak is
+     reported in `pair_leak` without a warning. It is common: about 2% on the iPhone and up
+     to 2% on the a7R V, both stabilized cameras, and its own term keeps it out of the
+     results.
 8. **Noise-reduction check.** The same bracket-pair differences contain only temporal
    noise, which is independent from pixel to pixel in untouched raw data. In every patch
    (one color plane, minus a fitted plane) the script measures:
    * *neighbor correlation*, horizontal and vertical (0 for raw noise);
    * *binning ratio* `k² · var(k×k block means) / var(pixels)` for k = 2 and 4 (1 for raw
-     noise; above 1 when the noise is smoothed, below 1 when it is sharpened).
+     noise; above 1 when the noise is smoothed, below 1 when it is sharpened). Both variances
+     allow for the 3 degrees of freedom the fitted plane takes. Otherwise small patches would
+     read low (0.82 for white noise at 16×16 pixels).
 
    An ISO is flagged when, compared with the camera's cleanest ISO, the 4×4 ratio rises by
    at least 0.10 **and** the mean correlation by at least 0.02. Such ISOs get a warning and

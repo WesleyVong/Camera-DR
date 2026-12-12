@@ -3,7 +3,7 @@
 "use strict";
 
 const DATA_ROOT = "data";
-const TEXT_COLS = new Set(["camera_folder", "make", "model", "saturation_source", "warnings"]);
+const TEXT_COLS = new Set(["camera_folder", "make", "model", "saturation_source", "noise_model", "warnings"]);
 
 /* Patch color codes are whatever the camera's CFA has: R G B, C M Y (Kodak DCS 620x/720x),
    layer1..3 (Foveon), L (monochrome). Display order: RGB, then CMY, then any other code in

@@ -344,11 +344,16 @@ function renderCamTable(cam, colorOf) {
   const scaled = rows.map(scaledColors).find((s) => s.length);
   const ref = scaled && scaled.find((s) => s.k === 1)?.c;
   const refIsos = rows.filter((r) => scaledColors(r).length).map((r) => r.iso);
+  // stacked-layer sensors (Foveon): the model is the mean of the per-layer models
+  const meanIsos = rows.filter((r) => r.noise_model === "layer mean").map((r) => r.iso);
+  const layerNote = "the mean of the per-layer models (the layers differ in gain and read noise)";
   const notes = [
     `Sensor ${r0.sensor_width_px}×${r0.sensor_height_px} px &nbsp;·&nbsp; CoC = diagonal/${cocDiv(r0)} = ${(diag / cocDiv(r0)).toFixed(2)} px
      &nbsp;·&nbsp; PDR floor: SNR ${PDR_SNR} at CoC = ${tp.toFixed(2)} per pixel &nbsp;·&nbsp; ${satNote}`,
     "EDR = log2(saturation / read noise). &nbsp;PDR = log2(saturation / signal at PDR floor). &nbsp;Noise model: σ² = read² + S/gain + (PRNU·S)², " +
-      (!ref ? "all color channels pooled."
+      (meanIsos.length && meanIsos.length === rows.length ? `${layerNote}.`
+        : meanIsos.length ? `${layerNote} at ISO ${meanIsos.join(", ")}; all layers pooled at the other ISOs.`
+        : !ref ? "all color channels pooled."
         : refIsos.length === rows.length ? `fitted to ${esc(chanLabel(ref))} only.`
         : `fitted to ${esc(chanLabel(ref))} only at ISO ${refIsos.join(", ")}; all color channels pooled at the other ISOs.`),
   ];
