@@ -60,17 +60,79 @@ select { font: inherit; padding: 3px 6px; border: 1px solid var(--axis); border-
 .chip .sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
 .chip.off { color: var(--muted); }
 .chip.off .sw { background: transparent !important; outline: 1px solid var(--axis); }
-.chip.disabled { opacity: .45; cursor: not-allowed; }
-/* a label beside a control that takes several lines (ISO chips + All/None, camera chips by make) */
+/* a label beside a control that takes several lines (ISO chips + All/None) */
 .filter-row.multi { align-items: flex-start; }
 .filter-row.multi > .flabel { padding-top: 4px; }
 .stack { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
 .stack > .filter-row { padding: 0; }
-/* compare view: camera chips in one block per make */
-.make-groups { display: flex; flex-wrap: wrap; gap: 6px 22px; flex: 1; min-width: 0; }
-.make-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.make-group .make { font-weight: 600; color: var(--ink2); margin-right: 3px; }
-.chip small { color: var(--muted); }
+
+/* compare view: camera picker */
+.cam-picker { --tint: #2a78d61a; }
+.cam-picker button, .pop button { font: inherit; color: inherit; cursor: pointer; }
+.cam-picker :focus-visible, .pop :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#spec-search { font: inherit; width: 250px; max-width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--axis); border-radius: 6px; background: #fff; color: var(--ink); }
+.cam-picker .hint, #cmp-tray { color: var(--ink2); }
+.cam-picker .match { gap: 6px 8px; min-height: 44px; }
+.match b { font-size: 15px; color: var(--ink); margin-right: 4px; }
+.push { margin-left: auto; }
+.cam-picker .token { border: 0; border-radius: 999px; background: var(--tint); color: #154a8c; padding: 4px 10px; min-height: 28px; }
+.cam-picker .token:hover { background: #2a78d633; }
+.cam-picker .link, .pop .link { border: 0; background: none; color: #1c5cab; padding: 6px 4px; text-decoration: underline; text-underline-offset: 2px; }
+.cam-picker .btn { border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); padding: 5px 11px; min-height: 34px; }
+.cam-picker .btn:hover { border-color: var(--ink2); }
+.cam-picker .btn.go { background: #1f6cc7; border-color: #1f6cc7; color: #fff; font-weight: 600; }
+#cmp-tray { gap: 6px 8px; padding: 10px 0 5px; }
+#cmp-tray .chip { color: var(--ink); min-height: 28px; font-size: 13px; }
+
+.specwrap { max-height: 430px; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--grid); border-radius: 8px; }
+/* fixed column widths (set in app.js): the min-width is where the longest current names just fit */
+table.spec { table-layout: fixed; min-width: 1100px; border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.spec th { position: sticky; top: 0; z-index: 2; background: var(--plane); text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+.spec th:first-child { width: 3.7%; }
+.spec td { height: 34px; padding: 2px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+#cmp-table { table-layout: fixed; min-width: 1150px; }
+.spec td, #cmp-table td { overflow: hidden; text-overflow: ellipsis; }
+.spec tbody tr { cursor: pointer; }
+.spec tbody tr:hover { background: var(--tint); }
+.spec tbody tr.on td { background: #2a78d612; font-weight: 600; }
+.spec tbody tr.full { color: var(--ink2); cursor: not-allowed; }
+.spec tbody tr.empty { cursor: default; background: none; color: var(--ink2); }
+.spec input { cursor: inherit; vertical-align: middle; }
+.spec .sort { border: 0; background: none; padding: 5px 0; font-weight: 600; }
+.spec .drop { display: inline-flex; align-items: center; min-height: 26px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); line-height: 1; }
+.spec .drop.on { border-color: var(--accent); background: #d9e7f8; }
+.mpn { display: inline-block; width: 32px; text-align: right; }
+.mpbar { display: inline-block; height: 8px; margin-left: 8px; border-radius: 2px; background: #86b6ef; vertical-align: 1px; }
+/* the sensor drawn to scale */
+.sensbox { display: inline-flex; width: 38px; height: 29px; margin-right: 6px; align-items: center; justify-content: center; vertical-align: middle; }
+.sens { border: 1.5px solid var(--ink2); border-radius: 1px; background: #e9e7df; }
+
+/* filter popover of a column */
+.pop { position: fixed; inset: auto; margin: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--axis); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 8px 28px #0003; font-size: 13px; }
+.pop-head { display: flex; align-items: center; justify-content: space-between; }
+.ck { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.ck small, .ck .n { color: var(--ink2); font-size: 12px; }
+.ck .n { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ck.none, .ck.none small, .ck.none .n { color: var(--muted); }
+/* --n bars; the slider's two thumbs (18px) stop exactly under the bar centers */
+.bars { display: grid; grid-template-columns: repeat(var(--n), 1fr); align-items: end; height: 54px; }
+.bars i { margin: 0 1.5px; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--axis); }
+.bars i.in { background: var(--accent); }
+.slide { position: relative; height: 30px; margin: 0 calc(50% / var(--n) - 9px); }
+.slide::before { content: ""; position: absolute; left: 9px; right: 9px; top: 10px; height: 2px; background: var(--axis); }
+.slide input { position: absolute; inset: 0; width: 100%; height: 22px; margin: 0; appearance: none; -webkit-appearance: none; background: none; pointer-events: none; }
+.slide input::-webkit-slider-runnable-track { height: 22px; background: none; }
+.slide input::-moz-range-track { background: none; }
+.slide input::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--accent); background: #fff; cursor: ew-resize; }
+.slide input::-moz-range-thumb { pointer-events: auto; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--accent); background: #fff; cursor: ew-resize; }
+.ends { display: flex; align-items: center; gap: 6px; color: var(--ink2); }
+.ends input { font: inherit; width: 68px; min-height: 30px; padding: 4px 6px; border: 1px solid var(--axis); border-radius: 6px; background: #fff; color: var(--ink); }
+@media (pointer: coarse) {
+  .cam-picker .btn, .cam-picker .token, #cmp-tray .chip, .ck, #spec-search { min-height: 44px; }
+  .spec td { height: 44px; }
+  #spec-search, .ends input { font-size: 16px; }
+}
+
 .mini { font: 12px inherit; font-family: inherit; padding: 3px 9px; border: 1px solid var(--axis); background: var(--surface); border-radius: 5px; cursor: pointer; color: var(--ink2); }
 
 .plot { position: relative; width: 100%; }

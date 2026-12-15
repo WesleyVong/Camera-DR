@@ -386,11 +386,12 @@ function cmpPlots() {
 
 function cmpColor(id) { const e = state.cmp.find((c) => c.id === id); return e ? CAT[e.slot] : null; }
 
-function toggleCmp(id) {
-  const i = state.cmp.findIndex((c) => c.id === id);
-  if (i >= 0) state.cmp.splice(i, 1);
-  else {
-    if (state.cmp.length >= MAX_CMP) return;
+/* Compare exactly these cameras (the first 8). Ones already compared keep their color. */
+function setCmp(ids) {
+  ids = [...new Set(ids)].slice(0, MAX_CMP);
+  state.cmp = state.cmp.filter((c) => ids.includes(c.id));
+  for (const id of ids) {
+    if (cmpColor(id)) continue;
     const used = new Set(state.cmp.map((c) => c.slot));
     state.cmp.push({ id, slot: [...Array(MAX_CMP).keys()].find((s) => !used.has(s)) });
   }
@@ -398,7 +399,267 @@ function toggleCmp(id) {
   renderCompare(false);
 }
 
+function toggleCmp(id) {
+  const ids = state.cmp.map((c) => c.id);
+  setCmp(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+}
+
+/* ---------------------------------------------------------------- camera picker (compare view)
+   A table of every camera's specs from camera.json (via cameras.json): search, sort by any
+   column, filter by make / year / megapixels / size / type, click a row to compare it. */
+// size classes by sensor diagonal in mm, largest first
+const SIZE_CLASSES = [[46, "Medium format", ""], [40, "Full frame", "36 × 24 mm"], [30, "APS-H", ""], [23.5, "APS-C", "1.5–1.7× crop"],
+                      [19, "Four Thirds", ""], [14, "1-inch", "13.2 × 8.8 mm"], [0, "Under 1-inch", ""]];
+const diagMm = (c) => (c.mm ? Math.hypot(c.mm[0], c.mm[1]) : null);
+const sizeClass = (c) => (c.mm ? SIZE_CLASSES.find((s) => diagMm(c) >= s[0])[1] : null);
+const megapixels = (c) => (c.px ? c.px[0] * c.px[1] / 1e6 : null);
+
+/* Filters. get() is null for a camera without that spec: it only shows while the filter is off.
+   Ranges compare whole megapixels, so a 24.4 MP camera is found under 24. initPicker() adds
+   opts / vals: the values that exist, in display order. */
+const FACETS = {
+  make: { label: "Make", get: (c) => c.group.name },
+  size: { label: "Size class", get: sizeClass },
+  tech: { label: "Sensor type", get: (c) => c.tech || null },
+  mp: { label: "Megapixels", range: true, unit: " MP", get: (c) => (c.px ? Math.round(megapixels(c)) : null) },
+  year: { label: "Year", range: true, unit: "", get: (c) => c.year },
+};
+const filter = { q: "", make: new Set(), size: new Set(), tech: new Set(), mp: null, year: null };   // ranges: [lo, hi]
+
+// every filter but `skip` (a filter's own counts ignore that filter)
+function passes(c, skip) {
+  if (filter.q) {
+    const text = [camName(c), c.folder, c.tech, sizeClass(c), c.year].join(" ").toLowerCase();
+    if (!filter.q.toLowerCase().split(/\s+/).every((w) => text.includes(w))) return false;
+  }
+  return Object.entries(FACETS).every(([k, f]) => {
+    if (k === skip || !filterOn(k)) return true;
+    const v = f.get(c);
+    return f.range ? v != null && v >= filter[k][0] && v <= filter[k][1] : filter[k].has(v);
+  });
+}
+const filterOn = (k) => (k === "q" || FACETS[k].range ? !!filter[k] : filter[k].size > 0);
+const clearFilter = (k) => { if (k === "q") filter.q = ""; else if (FACETS[k].range) filter[k] = null; else filter[k].clear(); };
+function setRange(k, lo, hi) {
+  const v = FACETS[k].vals;
+  filter[k] = lo <= v[0] && hi >= v[v.length - 1] ? null : [lo, hi];   // everything = no filter
+}
+function filterText(k) {
+  const f = FACETS[k];
+  if (!f.range) return [...filter[k]].join(", ");
+  const [lo, hi] = filter[k];
+  if (lo === hi) return lo + f.unit;
+  if (lo <= f.vals[0]) return `up to ${hi}${f.unit}`;
+  if (hi >= f.vals[f.vals.length - 1]) return `${lo}${f.unit} or ${k === "year" ? "later" : "more"}`;
+  return `${lo}–${hi}${f.unit}`;
+}
+
+const SPEC_PX_TITLE = "Largest image the camera records (the raw files measured here can be smaller)";
+const sensorIcon = (c) => `<span class="sensbox" aria-hidden="true"><span class="sens" style="width:${(c.mm[0] * 0.75).toFixed(1)}px;height:${(c.mm[1] * 0.75).toFixed(1)}px"></span></span>`;
+// w: column width in % (with the checkbox's 3.7% in style.css they add up to 100), so that filtering
+// never moves a column; by: sort value (null sorts last), td: cell html, facet: the filter in the heading
+const SPEC_COLS = [
+  { h: "Make", w: 10, facet: "make", by: (c) => c.group.name, td: (c) => esc(c.group.name) },
+  { h: "Model", w: 20.3, by: (c) => modelLabel(c), td: (c) => esc(modelLabel(c)) },
+  { h: "Year", w: 7.8, facet: "year", by: (c) => c.year, td: (c) => c.year ?? "–" },
+  { h: "Megapixels", w: 13, facet: "mp", title: SPEC_PX_TITLE, by: megapixels,
+    td: (c) => (c.px ? `<span class="mpn">${megapixels(c).toFixed(1)}</span><span class="mpbar" style="width:${(80 * megapixels(c) / specMaxMp).toFixed(1)}px"></span>` : "–") },
+  { h: "Pixels", w: 8.6, title: SPEC_PX_TITLE, by: (c) => c.px && c.px[0], td: (c) => (c.px ? `${c.px[0]} × ${c.px[1]}` : "–") },
+  { h: "Sensor", w: 14.4, by: diagMm, td: (c) => (c.mm ? `${sensorIcon(c)}${c.mm[0]} × ${c.mm[1]} mm` : "–") },
+  { h: "Size class", w: 10.4, facet: "size", by: diagMm, td: (c) => esc(sizeClass(c) ?? "–") },
+  { h: "Sensor type", w: 11.8, facet: "tech", by: (c) => c.tech || null, td: (c) => esc(c.tech || "–") },
+];
+const specSort = { col: 0, dir: 1 };
+let specMaxMp = 1;
+const pickerParts = [];      // update functions of the filter controls
+
+const elem = (tag, cls, html = "") => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
+// replace content that is redrawn on every change; the same camera keeps the keyboard focus
+function redraw(el, html) {
+  const id = el.contains(document.activeElement) && document.activeElement.dataset.id;
+  el.innerHTML = html;
+  if (id) el.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
+/* Filter control for a list of values: a checkbox each, with how many cameras it would show */
+function checkFilter(k) {
+  const f = FACETS[k], el = elem("div", "");
+  const hint = Object.fromEntries(SIZE_CLASSES.map((s) => [s[1], s[2]]));
+  const rows = f.opts.map((v) => {
+    const row = elem("label", "ck", `<input type="checkbox"><span>${esc(v)} <small>${esc(hint[v] || "")}</small></span><span class="n"></span>`);
+    const box = row.querySelector("input");
+    box.onchange = () => { box.checked ? filter[k].add(v) : filter[k].delete(v); renderPicker(); };
+    el.append(row);
+    return { v, row, box, n: row.querySelector(".n") };
+  });
+  pickerParts.push(() => rows.forEach(({ v, row, box, n }) => {
+    const count = CAMS.filter((c) => f.get(c) === v && passes(c, k)).length;
+    n.textContent = count; box.checked = filter[k].has(v); row.classList.toggle("none", !count);
+  }));
+  return el;
+}
+
+/* Filter control for a range: one bar per value that exists, a two-ended slider that steps
+   through those values, and number boxes for anything in between */
+function rangeFilter(k) {
+  const f = FACETS[k], v = f.vals, last = v.length - 1, name = f.label.toLowerCase();
+  const el = elem("div", "range", `<div class="bars" aria-hidden="true">${v.map(() => "<i></i>").join("")}</div>
+    <div class="slide"><input type="range" min="0" max="${last}" aria-label="Lowest ${name}"><input type="range" min="0" max="${last}" aria-label="Highest ${name}"></div>
+    <div class="ends"><input type="number" aria-label="${f.label} from"> to <input type="number" aria-label="${f.label} to">${f.unit}</div>`);
+  el.style.setProperty("--n", v.length);
+  const bars = [...el.querySelectorAll("i")];
+  const [a, b] = el.querySelectorAll("[type=range]"), [na, nb] = el.querySelectorAll("[type=number]");
+  a.oninput = () => { if (+a.value > +b.value) a.value = b.value; setRange(k, v[a.value], v[b.value]); renderPicker(); };
+  b.oninput = () => { if (+b.value < +a.value) b.value = a.value; setRange(k, v[a.value], v[b.value]); renderPicker(); };
+  na.onchange = nb.onchange = () => {
+    const lo = na.value === "" ? v[0] : +na.value, hi = nb.value === "" ? v[last] : +nb.value;
+    setRange(k, Math.min(lo, hi), Math.max(lo, hi));
+    renderPicker();
+  };
+  pickerParts.push(() => {
+    const [lo, hi] = filter[k] || [v[0], v[last]];
+    const counts = v.map((x) => CAMS.filter((c) => f.get(c) === x && passes(c, k)).length), top = Math.max(1, ...counts);
+    bars.forEach((bar, i) => {
+      bar.style.height = `${100 * counts[i] / top}%`;
+      bar.className = v[i] >= lo && v[i] <= hi ? "in" : "";
+      bar.title = `${v[i]}${f.unit}: ${counts[i]}`;
+    });
+    const from = v.findIndex((x) => x >= lo), below = v.filter((x) => x <= hi).length;
+    a.value = from < 0 ? last : from; b.value = Math.max(0, below - 1);
+    a.setAttribute("aria-valuetext", lo + f.unit); b.setAttribute("aria-valuetext", hi + f.unit);
+    a.style.zIndex = +a.value === last ? 1 : "";      // both ends at the far right: the lower one stays reachable
+    na.value = lo; nb.value = hi;
+  });
+  return el;
+}
+
+/* Arrow button in a column heading that opens the column's filter (native popover, so it isn't
+   clipped by the scrolling table and closes on Esc or a click elsewhere) */
+let openFilter = null;
+function placeFilter() {
+  if (!openFilter) return;
+  const r = openFilter.btn.getBoundingClientRect(), w = Math.min(290, innerWidth - 16);
+  const top = Math.max(8, Math.min(r.bottom + 5, innerHeight - 160));
+  Object.assign(openFilter.pop.style, {
+    width: w + "px", left: Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px",
+    top: top + "px", maxHeight: innerHeight - top - 10 + "px",
+  });
+}
+function filterButton(k) {
+  const f = FACETS[k];
+  const btn = elem("button", "drop", `<svg width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`);
+  const pop = elem("div", "pop", `<div class="pop-head"><b>${esc(f.label)}</b><button type="button" class="link">Clear</button></div>`);
+  btn.type = "button";
+  pop.popover = "auto";
+  btn.popoverTargetElement = pop;
+  btn.addEventListener("click", () => { openFilter = { btn, pop }; placeFilter(); });
+  pop.querySelector("button").onclick = () => { clearFilter(k); renderPicker(); };
+  pop.append(f.range ? rangeFilter(k) : checkFilter(k));
+  document.body.append(pop);
+  pickerParts.push(() => {
+    const on = filterOn(k);
+    btn.classList.toggle("on", on);
+    btn.title = `Filter by ${f.label.toLowerCase()}${on ? `: ${filterText(k)}` : ""}`;
+    btn.setAttribute("aria-label", btn.title);
+  });
+  return btn;
+}
+
+function initPicker() {
+  for (const f of Object.values(FACETS)) {
+    const vals = [...new Set(CAMS.map(f.get))].filter((v) => v != null);
+    if (f.range) f.vals = vals.sort((a, b) => a - b);
+    else f.opts = f === FACETS.size ? SIZE_CLASSES.map((s) => s[1]).filter((s) => vals.includes(s)) : vals.sort(cmpText);
+  }
+  specMaxMp = Math.max(1, ...CAMS.map((c) => megapixels(c) || 0));
+
+  const head = $("#spec-table thead tr");
+  SPEC_COLS.forEach((col, i) => {
+    const th = elem("th", ""), b = elem("button", "sort");
+    th.style.width = `${col.w}%`;
+    b.type = "button";
+    b.title = col.title || "";
+    b.onclick = () => {
+      specSort.dir = specSort.col === i ? -specSort.dir : 1;
+      specSort.col = i;
+      renderPicker();
+    };
+    th.append(b);
+    // nothing to filter by when no camera has the spec (cameras.json from before specs were published)
+    if (col.facet && (FACETS[col.facet].opts || FACETS[col.facet].vals).length) th.append(filterButton(col.facet));
+    head.append(th);
+    pickerParts.push(() => {
+      const on = specSort.col === i;
+      b.textContent = col.h + (on ? (specSort.dir > 0 ? " ↑" : " ↓") : "");
+      th.setAttribute("aria-sort", on ? (specSort.dir > 0 ? "ascending" : "descending") : "none");
+    });
+  });
+  addEventListener("scroll", placeFilter, true);
+  addEventListener("resize", placeFilter);
+
+  $("#spec-search").oninput = (e) => { filter.q = e.target.value.trim(); renderPicker(); };
+  $("#spec-table tbody").onclick = (e) => {
+    const box = e.target.closest("tr")?.querySelector("[data-id]");
+    if (box && !box.disabled) toggleCmp(box.dataset.id);
+  };
+  $("#spec-match").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const shown = CAMS.filter((c) => passes(c)).map((c) => c.id);
+    if (b.dataset.clear) {
+      if (b.dataset.value) filter[b.dataset.clear].delete(b.dataset.value);
+      else (b.dataset.clear === "all" ? ["q", ...Object.keys(FACETS)] : [b.dataset.clear]).forEach(clearFilter);
+      if (!filter.q) $("#spec-search").value = "";
+      renderPicker();
+    } else if (b.dataset.act === "add") setCmp([...state.cmp.map((c) => c.id), ...shown]);
+    else if (b.dataset.act === "only") setCmp(shown);
+  };
+  $("#cmp-tray").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (b) b.dataset.id ? toggleCmp(b.dataset.id) : setCmp([]);
+  };
+}
+
+function renderPicker() {
+  pickerParts.forEach((update) => update());
+  const shown = CAMS.filter((c) => passes(c)), full = state.cmp.length >= MAX_CMP;
+
+  // match count, active filters, add all
+  const room = MAX_CMP - state.cmp.length, fresh = shown.filter((c) => !cmpColor(c.id)).length;
+  const tokens = filter.q ? [`<button class="token" data-clear="q">“${esc(filter.q)}” ×</button>`] : [];
+  for (const k of Object.keys(FACETS).filter(filterOn)) {
+    if (FACETS[k].range) tokens.push(`<button class="token" data-clear="${k}">${esc(filterText(k))} ×</button>`);
+    else filter[k].forEach((v) => tokens.push(`<button class="token" data-clear="${k}" data-value="${esc(v)}">${esc(v)} ×</button>`));
+  }
+  const addLabel = fresh === shown.length ? (fresh === 1 ? "Add this camera" : `Add all ${fresh}`) : fresh === 1 ? "Add the last one" : `Add the other ${fresh}`;
+  const others = state.cmp.some((c) => !shown.includes(byId[c.id]));
+  $("#spec-match").innerHTML = `<b>${shown.length === CAMS.length ? `All ${CAMS.length} cameras` : `${shown.length} of ${CAMS.length} cameras`}</b>${tokens.join("")}
+    ${tokens.length ? `<button class="link" data-clear="all">Clear filters</button>` : ""}<span class="push"></span>
+    ${fresh && others && shown.length <= MAX_CMP ? `<button class="btn" data-act="only">Compare only these</button>` : ""}
+    ${!tokens.length || !shown.length ? "" : !fresh ? `<span class="hint">all of these are added</span>`
+      : fresh <= room ? `<button class="btn go" data-act="add">${addLabel}</button>`
+      : `<span class="hint">${room ? `${fresh}${state.cmp.length ? " more" : ""} match, room for ${room}` : "comparison is full"}</span>`}`;
+
+  // rows: sort value, missing values last, then make / model (the order of CAMS)
+  const { by } = SPEC_COLS[specSort.col];
+  const rows = shown.map((c) => ({ c, v: by(c) })).sort((a, b) => (a.v == null) - (b.v == null)
+    || (a.v == null ? 0 : specSort.dir * (typeof a.v === "number" ? a.v - b.v : cmpText(a.v, b.v)))
+    || CAMS.indexOf(a.c) - CAMS.indexOf(b.c));
+  redraw($("#spec-table tbody"), rows.map(({ c }) => {
+    const col = cmpColor(c.id), off = !col && full;
+    return `<tr class="${col ? "on" : off ? "full" : ""}" title="${esc(camName(c))} · folder ${esc(c.folder)}${off ? ` · remove a camera first (${MAX_CMP} at most)` : ""}">
+      <td><input type="checkbox" data-id="${esc(c.id)}" aria-label="Compare ${esc(camLabel(c))}" ${col ? `checked style="accent-color:${col}"` : ""} ${off ? "disabled" : ""}></td>
+      ${SPEC_COLS.map((x) => `<td>${x.td(c)}</td>`).join("")}</tr>`;
+  }).join("") || `<tr class="empty"><td colspan="${SPEC_COLS.length + 1}">No camera matches all of these filters. Remove one above to see more.</td></tr>`);
+
+  // the compared cameras, also the ones the filters hide
+  redraw($("#cmp-tray"), `<span class="flabel">Comparing ${state.cmp.length} of ${MAX_CMP}</span>${state.cmp.map(({ id }) =>
+    `<button class="chip" data-id="${esc(id)}" aria-label="Remove ${esc(camLabel(byId[id]))}"><span class="sw" style="background:${cmpColor(id)}"></span>${esc(camLabel(byId[id]))} <span aria-hidden="true">×</span></button>`).join("")}
+    ${state.cmp.length ? `<button class="link">Remove all</button>` : `<span class="hint">click a row in the table to add a camera</span>`}`);
+}
+
 function initCompareControls() {
+  initPicker();
   document.querySelectorAll('input[name="cmp-metric"]').forEach((el) => (el.onchange = () => { state.cmpMetric = el.value; renderCompare(true); }));
   document.querySelectorAll('input[name="cmp-norm"]').forEach((el) => (el.onchange = () => { state.cmpNorm = el.value; renderCmpSnr(false); }));
   document.querySelectorAll('input[name="cmp-x"]').forEach((el) => (el.onchange = () => { state.cmpX = el.value; renderCmpSnr(false); }));
@@ -418,16 +679,7 @@ function nearestRow(cam, iso) {
 function renderCompare(keepView) {
   cmpPlots();
   const sel = state.cmp.map((c) => byId[c.id]);
-
-  const chip = (c) => {
-    const col = cmpColor(c.id);
-    const full = !col && state.cmp.length >= MAX_CMP;
-    return `<span class="chip ${col ? "" : "off"} ${full ? "disabled" : ""}" data-id="${esc(c.id)}" title="${esc(camName(c))} · folder ${esc(c.folder)}">
-      <span class="sw" style="background:${col || "transparent"}"></span>${esc(c.model)}${c.dup ? ` <small>${esc(c.folder)}</small>` : ""}</span>`;
-  };
-  $("#cmp-cams").innerHTML = MAKES.map((g) =>
-    `<div class="make-group"><span class="make">${esc(g.name)}</span>${g.cams.map(chip).join("")}</div>`).join("");
-  $("#cmp-cams").querySelectorAll(".chip").forEach((el) => (el.onclick = () => toggleCmp(el.dataset.id)));
+  renderPicker();
 
   // ISO options: union over selected cameras (all cameras if none selected)
   const isoSet = new Set();
@@ -461,7 +713,7 @@ function renderCompare(keepView) {
   plots.cdr.setData({ layers }, keepView);
   $("#cmp-legend").innerHTML = sel.map((cam) => `<span class="item">${swatchLine(cmpColor(cam.id), false)}${
     state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(camLabel(cam))}</span>`).join("")
-    + (!sel.length ? `<span class="item muted">Select cameras above to compare them.</span>`
+    + (!sel.length ? ""
       : (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
         + `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}`);
 
@@ -531,7 +783,9 @@ function renderCmpSnr(keepView) {
 function renderCmpTable() {
   const sel = state.cmp.map((c) => byId[c.id]);
   $("#cmp-table-sub").textContent = `(at ISO ${state.cmpIso}; ≈ marks the nearest available ISO)`;
-  const head = ["Make", "Model", "Sensor", "ISO", "Read (e⁻)", "Gain (e⁻/DN)", "Full well (e⁻)", "EDR (EV)", "PDR (EV)", "Best PDR (EV)", "Base ISO range"];
+  // [heading, column width in %]: fixed, so that adding a camera or changing the ISO never moves a column
+  const head = [["Make", 10.5], ["Model", 18.6], ["Sensor", 12.4], ["ISO", 6], ["Read (e⁻)", 6.2], ["Gain (e⁻/DN)", 8.2], ["Full well (e⁻)", 7.9],
+    ["EDR (EV)", 6.1], ["PDR (EV)", 6.1], ["Best PDR (EV)", 8.7], ["Base ISO range", 9.3]];
   const body = sel.map((cam) => {
     const r = nearestRow(cam, state.cmpIso);
     const best = cam.summary.reduce((a, b) => ((b.photographic_dr_ev ?? -1) > (a.photographic_dr_ev ?? -1) ? b : a));
@@ -552,10 +806,10 @@ function renderCmpTable() {
     </tr>`;
   }).join("");
   const t = $("#cmp-table");
-  t.innerHTML = `<thead><tr>${head.map((h, i) => `<th class="${i < 2 ? "l" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
+  t.innerHTML = `<thead><tr>${head.map(([h, w], i) => `<th class="${i < 2 ? "l" : ""}" style="width:${w}%">${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
   t.querySelectorAll("tbody tr").forEach((tr) => (tr.onclick = () => { setMode("camera"); selectCamera(tr.dataset.id); writeHash(); }));
   $("#cmp-notes").innerHTML = sel.length ? "EDR/PDR use the same definitions as the camera view. PDR is normalized to a CoC of diagonal/1442, so sensors of different resolution compare directly; per-pixel SNR does not."
-    : "Select cameras above to compare them.";
+    : "";
 }
 
 /* ================================================================ routing */

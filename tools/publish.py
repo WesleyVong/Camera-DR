@@ -10,9 +10,10 @@ the site and the git history small:
     --debug   debug\\iso_<ISO>_patches.jpg (~7 MB per camera; chart-detection overlays)
 Files published earlier that are no longer selected are removed.
 RAW files are never touched. Writes site\\data\\cameras.json, the list of camera folders the page
-reads (a static host can't list directories), with the make and model from each folder's
-camera.json where it has them (only those two fields; camera.json itself is not published). Unchanged files are left alone, so a commit only
-contains what really changed; cameras or files that no longer exist in samples\\ are removed.
+reads (a static host can't list directories), with the make, model, release year and sensor specs
+from each folder's camera.json where it has them (only those fields, never the owner; camera.json
+itself is not published). Unchanged files are left alone, so a commit only contains what really
+changed; cameras or files that no longer exist in samples\\ are removed.
 
 Standard library only.
 """
@@ -34,7 +35,12 @@ SITE_DATA = ROOT / "site" / "data"
 CAMERA_FILES = ("dr_summary.csv", "dr_patches.csv")
 PNG_FILE = "dr_results.png"
 CAMERA_INFO = "camera.json"       # per-camera make/model/owner/sensor info, written by hand
-INFO_KEYS = ("make", "model")     # the only fields of it that are published
+# the only fields of it that are published
+INFO_TEXT = ("make", "model")
+INFO_YEAR = "release-year"
+INFO_SENSOR = "sensor-info"
+SENSOR_NUMBERS = ("horizontal", "vertical", "width", "height")   # px, px, mm, mm
+SENSOR_TEXT = ("technology",)
 DEBUG_RE = re.compile(r"iso_(\d+)_patches\.jpg$", re.I)
 
 
@@ -49,9 +55,19 @@ def camera_files(cam_dir: Path, debug: bool = True, png: bool = True) -> dict[st
     return out
 
 
-def camera_info(cam_dir: Path) -> dict[str, str]:
-    """make and model from the folder's camera.json, the ones that are filled in. Only these
-    two fields are published, never the file itself: camera.json also holds the owner's name."""
+def _texts(data: dict, keys) -> dict:
+    return {k: v.strip() for k in keys if isinstance(v := data.get(k), str) and v.strip()}
+
+
+def _numbers(data: dict, keys) -> dict:
+    return {k: v for k in keys
+            if isinstance(v := data.get(k), (int, float)) and not isinstance(v, bool) and v > 0}
+
+
+def camera_info(cam_dir: Path) -> dict:
+    """make, model, release year and sensor specs from the folder's camera.json, the ones that are
+    filled in. Only these fields are published, never the file itself: camera.json also holds the
+    owner's name."""
     path = cam_dir / CAMERA_INFO
     if not path.is_file():
         return {}
@@ -62,12 +78,19 @@ def camera_info(cam_dir: Path) -> dict[str, str]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: v.strip() for k in INFO_KEYS if isinstance(v := data.get(k), str) and v.strip()}
+    out = {**_texts(data, INFO_TEXT), **_numbers(data, (INFO_YEAR,))}
+    sensor = data.get(INFO_SENSOR)
+    if isinstance(sensor, dict):
+        specs = {**_numbers(sensor, SENSOR_NUMBERS), **_texts(sensor, SENSOR_TEXT)}
+        if specs:
+            out[INFO_SENSOR] = specs
+    return out
 
 
 def camera_entry(cam_dir: Path, files) -> dict:
     """One cameras.json entry. `files` = published names available for this camera.
-    make/model are there only when camera.json has them; the page then falls back to EXIF."""
+    The camera.json fields are there only when it has them; for make/model the page then falls
+    back to EXIF."""
     debug = sorted(int(m.group(1)) for f in files if (m := DEBUG_RE.search(f)) and f.startswith("debug/"))
     return {
         "folder": cam_dir.name,

@@ -78,21 +78,26 @@
 <main id="compare-view" hidden>
   <header>
     <h1>Camera comparison</h1>
-    <p class="sub">Pick up to 8 cameras, grouped by make. Colors stay with a camera while it is selected.</p>
   </header>
 
-  <section class="filters">
-    <div class="filter-row multi"><span class="flabel">Cameras</span><div id="cmp-cams" class="make-groups"></div></div>
+  <section class="filters cam-picker">
     <div class="filter-row">
+      <input type="search" id="spec-search" placeholder="Search, e.g. nikon ccd 2005" aria-label="Search make, model, sensor type, size class or year">
+      <span class="hint">click a row to compare it · a heading to sort · the arrow beside it to filter</span>
+    </div>
+    <div class="filter-row match" id="spec-match"></div>
+    <div class="specwrap"><table class="spec" id="spec-table"><thead><tr><th aria-label="Compared"></th></tr></thead><tbody></tbody></table></div>
+    <div class="filter-row" id="cmp-tray"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Dynamic range vs. ISO <span class="muted">(solid: engineering DR, dashed: photographic DR)</span></h2>
+    <div class="filter-row inpanel">
       <span class="flabel">DR</span>
       <label><input type="radio" name="cmp-metric" value="both" checked> both</label>
       <label><input type="radio" name="cmp-metric" value="edr"> engineering</label>
       <label><input type="radio" name="cmp-metric" value="pdr"> photographic</label>
     </div>
-  </section>
-
-  <section class="panel">
-    <h2>Dynamic range vs. ISO <span class="muted">(solid: engineering DR, dashed: photographic DR)</span></h2>
     <div class="legend" id="cmp-legend"></div>
     <div id="c-dr"></div>
   </section>
