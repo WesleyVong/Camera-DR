@@ -1,6 +1,14 @@
 {
  "cameras": [
   {
+   "folder": "14n",
+   "make": "Kodak",
+   "model": "DCS Pro 14n",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "a100",
    "make": "Sony",
    "model": "DSLR-A100",
@@ -73,6 +81,14 @@
    "debug_isos": []
   },
   {
+   "folder": "d70",
+   "make": "Nikon",
+   "model": "D70",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "dcs620",
    "make": "Kodak",
    "model": "DCS 620",
@@ -116,6 +132,14 @@
    "folder": "dp2-merrill",
    "make": "Sigma",
    "model": "DP2 Merrill",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "eos-d30",
+   "make": "Canon",
+   "model": "EOS D30",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
@@ -172,6 +196,14 @@
    "folder": "leaf-aptus-22",
    "make": "Leaf",
    "model": "Aptus 22",
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nc2000e",
+   "make": "Kodak",
+   "model": "NC2000e",
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
