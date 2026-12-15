@@ -456,17 +456,18 @@ function filterText(k) {
 
 const SPEC_PX_TITLE = "Largest image the camera records (the raw files measured here can be smaller)";
 const sensorIcon = (c) => `<span class="sensbox" aria-hidden="true"><span class="sens" style="width:${(c.mm[0] * 0.75).toFixed(1)}px;height:${(c.mm[1] * 0.75).toFixed(1)}px"></span></span>`;
-// by: sort value (null sorts last), td: cell html, facet: the filter in the heading
+// w: column width in % (with the checkbox's 3.7% in style.css they add up to 100), so that filtering
+// never moves a column; by: sort value (null sorts last), td: cell html, facet: the filter in the heading
 const SPEC_COLS = [
-  { h: "Make", facet: "make", by: (c) => c.group.name, td: (c) => esc(c.group.name) },
-  { h: "Model", by: (c) => modelLabel(c), td: (c) => esc(modelLabel(c)) },
-  { h: "Year", facet: "year", by: (c) => c.year, td: (c) => c.year ?? "–" },
-  { h: "Megapixels", facet: "mp", title: SPEC_PX_TITLE, by: megapixels,
+  { h: "Make", w: 10, facet: "make", by: (c) => c.group.name, td: (c) => esc(c.group.name) },
+  { h: "Model", w: 20.3, by: (c) => modelLabel(c), td: (c) => esc(modelLabel(c)) },
+  { h: "Year", w: 7.8, facet: "year", by: (c) => c.year, td: (c) => c.year ?? "–" },
+  { h: "Megapixels", w: 13, facet: "mp", title: SPEC_PX_TITLE, by: megapixels,
     td: (c) => (c.px ? `<span class="mpn">${megapixels(c).toFixed(1)}</span><span class="mpbar" style="width:${(80 * megapixels(c) / specMaxMp).toFixed(1)}px"></span>` : "–") },
-  { h: "Pixels", title: SPEC_PX_TITLE, by: (c) => c.px && c.px[0], td: (c) => (c.px ? `${c.px[0]} × ${c.px[1]}` : "–") },
-  { h: "Sensor", by: diagMm, td: (c) => (c.mm ? `${sensorIcon(c)}${c.mm[0]} × ${c.mm[1]} mm` : "–") },
-  { h: "Size class", facet: "size", by: diagMm, td: (c) => esc(sizeClass(c) ?? "–") },
-  { h: "Sensor type", facet: "tech", by: (c) => c.tech || null, td: (c) => esc(c.tech || "–") },
+  { h: "Pixels", w: 8.6, title: SPEC_PX_TITLE, by: (c) => c.px && c.px[0], td: (c) => (c.px ? `${c.px[0]} × ${c.px[1]}` : "–") },
+  { h: "Sensor", w: 14.4, by: diagMm, td: (c) => (c.mm ? `${sensorIcon(c)}${c.mm[0]} × ${c.mm[1]} mm` : "–") },
+  { h: "Size class", w: 10.4, facet: "size", by: diagMm, td: (c) => esc(sizeClass(c) ?? "–") },
+  { h: "Sensor type", w: 11.8, facet: "tech", by: (c) => c.tech || null, td: (c) => esc(c.tech || "–") },
 ];
 const specSort = { col: 0, dir: 1 };
 let specMaxMp = 1;
@@ -575,6 +576,7 @@ function initPicker() {
   const head = $("#spec-table thead tr");
   SPEC_COLS.forEach((col, i) => {
     const th = elem("th", ""), b = elem("button", "sort");
+    th.style.width = `${col.w}%`;
     b.type = "button";
     b.title = col.title || "";
     b.onclick = () => {
@@ -711,7 +713,7 @@ function renderCompare(keepView) {
   plots.cdr.setData({ layers }, keepView);
   $("#cmp-legend").innerHTML = sel.map((cam) => `<span class="item">${swatchLine(cmpColor(cam.id), false)}${
     state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(camLabel(cam))}</span>`).join("")
-    + (!sel.length ? `<span class="item muted">Select cameras above to compare them.</span>`
+    + (!sel.length ? ""
       : (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
         + `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}`);
 
@@ -781,7 +783,9 @@ function renderCmpSnr(keepView) {
 function renderCmpTable() {
   const sel = state.cmp.map((c) => byId[c.id]);
   $("#cmp-table-sub").textContent = `(at ISO ${state.cmpIso}; ≈ marks the nearest available ISO)`;
-  const head = ["Make", "Model", "Sensor", "ISO", "Read (e⁻)", "Gain (e⁻/DN)", "Full well (e⁻)", "EDR (EV)", "PDR (EV)", "Best PDR (EV)", "Base ISO range"];
+  // [heading, column width in %]: fixed, so that adding a camera or changing the ISO never moves a column
+  const head = [["Make", 10.5], ["Model", 18.6], ["Sensor", 12.4], ["ISO", 6], ["Read (e⁻)", 6.2], ["Gain (e⁻/DN)", 8.2], ["Full well (e⁻)", 7.9],
+    ["EDR (EV)", 6.1], ["PDR (EV)", 6.1], ["Best PDR (EV)", 8.7], ["Base ISO range", 9.3]];
   const body = sel.map((cam) => {
     const r = nearestRow(cam, state.cmpIso);
     const best = cam.summary.reduce((a, b) => ((b.photographic_dr_ev ?? -1) > (a.photographic_dr_ev ?? -1) ? b : a));
@@ -802,10 +806,10 @@ function renderCmpTable() {
     </tr>`;
   }).join("");
   const t = $("#cmp-table");
-  t.innerHTML = `<thead><tr>${head.map((h, i) => `<th class="${i < 2 ? "l" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
+  t.innerHTML = `<thead><tr>${head.map(([h, w], i) => `<th class="${i < 2 ? "l" : ""}" style="width:${w}%">${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
   t.querySelectorAll("tbody tr").forEach((tr) => (tr.onclick = () => { setMode("camera"); selectCamera(tr.dataset.id); writeHash(); }));
   $("#cmp-notes").innerHTML = sel.length ? "EDR/PDR use the same definitions as the camera view. PDR is normalized to a CoC of diagonal/1442, so sensors of different resolution compare directly; per-pixel SNR does not."
-    : "Select cameras above to compare them.";
+    : "";
 }
 
 /* ================================================================ routing */

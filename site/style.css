@@ -84,10 +84,14 @@ select { font: inherit; padding: 3px 6px; border: 1px solid var(--axis); border-
 #cmp-tray { gap: 6px 8px; padding: 10px 0 5px; }
 #cmp-tray .chip { color: var(--ink); min-height: 28px; font-size: 13px; }
 
-.specwrap { max-height: 430px; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
-table.spec { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.specwrap { max-height: 430px; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--grid); border-radius: 8px; }
+/* fixed column widths (set in app.js): the min-width is where the longest current names just fit */
+table.spec { table-layout: fixed; min-width: 1100px; border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
 .spec th { position: sticky; top: 0; z-index: 2; background: var(--plane); text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+.spec th:first-child { width: 3.7%; }
 .spec td { height: 34px; padding: 2px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+#cmp-table { table-layout: fixed; min-width: 1150px; }
+.spec td, #cmp-table td { overflow: hidden; text-overflow: ellipsis; }
 .spec tbody tr { cursor: pointer; }
 .spec tbody tr:hover { background: var(--tint); }
 .spec tbody tr.on td { background: #2a78d612; font-weight: 600; }
