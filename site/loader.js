@@ -114,7 +114,9 @@ function exifMakeModel(summary) {
 }
 
 /* All cameras with their summaries. Cameras whose summary fails to load are skipped.
-   make/model: camera.json (via cameras.json), else EXIF; model falls back to the folder name. */
+   make/model: camera.json (via cameras.json), else EXIF; model falls back to the folder name.
+   Specs, from camera.json only (null / "" where it has none): year, px = [w, h] of the largest
+   image the camera records, mm = sensor [w, h], tech = sensor type. */
 async function loadCameras() {
   const r = await fetch(`${DATA_ROOT}/cameras.json`, { cache: "no-cache" });
   if (!r.ok) throw new Error(`${DATA_ROOT}/cameras.json: HTTP ${r.status}`);
@@ -125,12 +127,17 @@ async function loadCameras() {
       const summary = summaryRows(await fetchText(`${path}/dr_summary.csv`));
       if (!summary.length) return null;
       const exif = exifMakeModel(summary);
+      const s = c["sensor-info"] || {};
       return {
         id: c.folder,
         folder: c.folder,
         path,
         make: c.make || exif.make,
         model: c.model || exif.model || c.folder,
+        year: c["release-year"] || null,
+        px: s.horizontal && s.vertical ? [s.horizontal, s.vertical] : null,
+        mm: s.width && s.height ? [s.width, s.height] : null,
+        tech: s.technology || "",
         has_png: !!c.has_png,
         has_patches: !!c.has_patches,
         debug_isos: c.debug_isos || [],
