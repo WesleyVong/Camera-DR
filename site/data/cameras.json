@@ -6,8 +6,8 @@
    "model": "DCS Pro 14n",
    "release-year": 2002,
    "sensor-info": {
-    "horizontal": 4560,
-    "vertical": 3048,
+    "horizontal": 4500,
+    "vertical": 3000,
     "width": 36,
     "height": 24,
     "technology": "FSI CMOS"
