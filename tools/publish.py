@@ -34,7 +34,7 @@ SITE_DATA = ROOT / "site" / "data"
 
 CAMERA_FILES = ("dr_summary.csv", "dr_patches.csv")
 PNG_FILE = "dr_results.png"
-CAMERA_INFO = "camera.json"       # per-camera make/model/owner/sensor info, written by hand
+CAMERA_INFO = "camera.json"       # per-camera make/model/owner/sensor info, completed by hand
 # the only fields of it that are published
 INFO_TEXT = ("make", "model")
 INFO_YEAR = "release-year"

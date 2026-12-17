@@ -27,6 +27,10 @@ Copy the RAW files into one folder per camera, e.g. `samples\a7rv\`.
 
 ## 2. Sort the shots by ISO: `sort_by_iso.py`
 
+You can skip this step: `dr_analysis.py` sorts any RAWs it finds directly in a camera folder the
+same way before it analyzes them. Run it yourself to preview the moves, or to repair wrongly
+sorted files with `--fix`, which `dr_analysis.py` never does.
+
 ```powershell
 .venv\Scripts\python sort_by_iso.py samples\a7rv --dry-run   # preview what would move
 .venv\Scripts\python sort_by_iso.py samples\a7rv             # move into 100\, 200\, ...
@@ -81,7 +85,13 @@ Output, written into each camera folder:
 | `dr_results.png` | SNR vs. signal, noise vs. signal, DR vs. ISO, and a summary table |
 | `dr_summary.csv` | One row per ISO: noise model, DR results, checks, and the script version that wrote it (`analysis_version`) |
 | `dr_patches.csv` | Every patch measurement (one row per frame × patch × color) |
+| `camera.json` | Camera specs, with only the make and model filled in. Only created if the folder has none; see below |
 | `debug\iso_<ISO>_patches.jpg` | Detected chart grid and measured patches. Check these when adding a new camera |
+
+RAW files directly in the camera folder are first moved into ISO folders, as in step 2. This is
+skipped if you pass a single ISO folder (`samples\a7rv\100`), or if the camera folder has its own
+`exposure.md`. If an ISO folder already has a file with the same name, the camera is skipped with an
+error, because a copied frame would be counted twice.
 
 If an ISO folder's name contains a number that doesn't match the ISO in a file's metadata,
 the run stops and lists the files to move. Other errors (e.g. the chart isn't found at one
@@ -89,6 +99,13 @@ ISO) skip that ISO or camera; all errors are listed at the end and the script ex
 
 The version is `__version__` in `dr_analysis.py`. Raise it with any change that can alter the
 results (including in `sensor_formats`), then run with `--outdated` to bring every camera up to date.
+
+### `camera.json` (camera specs)
+
+A camera folder without a `camera.json` gets one with the `make` and `model` its RAW files record.
+Check their spelling, mostly on Kodak bodies (`DCS620C` is a DCS 620), and fill in the rest by
+hand: `owner`, `release-year`, and the sensor's `horizontal` and `vertical` pixels, `width` and
+`height` in mm, and `technology`. An existing `camera.json` is never changed.
 
 ### `exposure.md` (cameras that don't record exposure data)
 
