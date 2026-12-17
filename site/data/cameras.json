@@ -17,6 +17,22 @@
    "debug_isos": []
   },
   {
+   "folder": "1dxii",
+   "make": "Canon",
+   "model": "EOS-1D X Mark II",
+   "release-year": 2016,
+   "sensor-info": {
+    "horizontal": 5472,
+    "vertical": 3648,
+    "width": 35.9,
+    "height": 23.9,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "a100",
    "make": "Sony",
    "model": "DSLR-A100",
@@ -177,6 +193,38 @@
    "debug_isos": []
   },
   {
+   "folder": "d810",
+   "make": "Nikon",
+   "model": "D810",
+   "release-year": 2014,
+   "sensor-info": {
+    "horizontal": 7360,
+    "vertical": 4912,
+    "width": 35.9,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "d850",
+   "make": "Nikon",
+   "model": "D850",
+   "release-year": 2017,
+   "sensor-info": {
+    "horizontal": 8256,
+    "vertical": 5504,
+    "width": 35.9,
+    "height": 23.9,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "dcs620",
    "make": "Kodak",
    "model": "DCS 620",
@@ -202,6 +250,22 @@
     "vertical": 4072,
     "width": 36.7,
     "height": 36.7,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "dcs660",
+   "make": "Kodak",
+   "model": "DCS 660",
+   "release-year": 1999,
+   "sensor-info": {
+    "horizontal": 3040,
+    "vertical": 2008,
+    "width": 27.6,
+    "height": 18.4,
     "technology": "CCD"
    },
    "has_patches": true,

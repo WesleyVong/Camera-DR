@@ -55,6 +55,11 @@ from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E
 
 # --------------------------------------------------------------------------- constants
 
+# Version of the analysis, written to every row of dr_summary.csv. Raise it with any change
+# (here or in sensor_formats) that can alter the results: --outdated re-analyzes the cameras
+# whose results an older version wrote.
+__version__ = "0.1.0"
+
 # Every RAW file extension LibRaw (and so rawpy) can decode. LibRaw identifies the format
 # from the file contents, so an extension only decides which files are picked up.
 RAW_EXTENSIONS = {
@@ -1841,7 +1846,31 @@ def _num(x, fmt="{:.6g}"):
 
 def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
     """dr_summary.csv: one row per ISO (model + DR). dr_patches.csv: every patch measurement,
-    enough to refit the noise model or re-plot without re-reading the RAW files."""
+    enough to refit the noise model or re-plot without re-reading the RAW files.
+
+    The summary is written last: it holds the version that --outdated goes by."""
+    patches = camera_dir / "dr_patches.csv"
+    with open(patches, "w", newline="", encoding="utf-8") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(["iso", "file", "exposure_time_s", "f_number", "rel_ev_exif",
+                     "rel_ev_measured", "is_reference_frame", "patch_row", "patch_col",
+                     "patch_index", "color", "mean_dn", "variance_dn2", "noise_dn", "snr",
+                     "signal_rel_saturation_ev", "n_pixels"])
+        for r in results:
+            for st in r.stats:
+                fm = r.frames[st.frame]
+                sd = math.sqrt(st.var) if st.var > 0 else float("nan")
+                wr.writerow([
+                    r.iso, fm.path.name, _num(fm.exposure_time), _num(fm.f_number),
+                    _num(r.rel_ev[st.frame]), _num(r.measured_ev[st.frame]),
+                    int(st.frame == r.ref_index), st.row, st.col,
+                    st.row * GRID_COLS + st.col, st.color, _num(st.mean),
+                    _num(st.var), _num(sd), _num(st.mean / sd if sd > 0 else float("nan")),
+                    _num(math.log2(st.mean / r.scale_of(st.color) / r.sat_dn))
+                    if st.mean > 0 else "",
+                    st.npix,
+                ])
+
     meta0 = results[0].frames[0]
     w, h = frames_px(results[0].frames)
     diag = math.hypot(w, h)
@@ -1863,7 +1892,7 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
             "noise_reduction"]
     chans = sorted({c for r in results for c in r.channel_gain})
     cols += [f"gain_{c}_e_per_dn" for c in chans]
-    cols += [f"channel_scale_{c}" for c in chans] + ["warnings"]
+    cols += [f"channel_scale_{c}" for c in chans] + ["warnings", "analysis_version"]
     with open(summary, "w", newline="", encoding="utf-8") as fh:
         wr = csv.writer(fh)
         wr.writerow(cols)
@@ -1887,31 +1916,47 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                 int(bool(r.nr_flag)) if r.texture else "",
                 *[_num(r.channel_gain.get(c, float("nan"))) for c in chans],
                 *[_num(r.channel_scale.get(c, float("nan"))) for c in chans],
-                " | ".join(r.warnings),
+                " | ".join(r.warnings), __version__,
             ])
-
-    patches = camera_dir / "dr_patches.csv"
-    with open(patches, "w", newline="", encoding="utf-8") as fh:
-        wr = csv.writer(fh)
-        wr.writerow(["iso", "file", "exposure_time_s", "f_number", "rel_ev_exif",
-                     "rel_ev_measured", "is_reference_frame", "patch_row", "patch_col",
-                     "patch_index", "color", "mean_dn", "variance_dn2", "noise_dn", "snr",
-                     "signal_rel_saturation_ev", "n_pixels"])
-        for r in results:
-            for st in r.stats:
-                fm = r.frames[st.frame]
-                sd = math.sqrt(st.var) if st.var > 0 else float("nan")
-                wr.writerow([
-                    r.iso, fm.path.name, _num(fm.exposure_time), _num(fm.f_number),
-                    _num(r.rel_ev[st.frame]), _num(r.measured_ev[st.frame]),
-                    int(st.frame == r.ref_index), st.row, st.col,
-                    st.row * GRID_COLS + st.col, st.color, _num(st.mean),
-                    _num(st.var), _num(sd), _num(st.mean / sd if sd > 0 else float("nan")),
-                    _num(math.log2(st.mean / r.scale_of(st.color) / r.sat_dn))
-                    if st.mean > 0 else "",
-                    st.npix,
-                ])
     return summary, patches
+
+
+def results_version(camera_dir: Path) -> str | None:
+    """Version that wrote the folder's dr_summary.csv: "" if it doesn't say (written before
+    versions were recorded), None if there is no dr_summary.csv."""
+    path = camera_dir / "dr_summary.csv"
+    if not path.is_file():
+        return None
+    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+        row = next(csv.DictReader(fh), {})
+    return (row.get("analysis_version") or "").strip()
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    """Sortable form of a version: "0.10.0" -> (0, 10, 0). One that is missing or can't be read
+    gives (), older than every real version."""
+    if not re.fullmatch(r"\d+(\.\d+)*", version):
+        return ()
+    return tuple(int(p) for p in version.split("."))
+
+
+def outdated_cameras(cameras: list[Path]) -> list[Path]:
+    """The camera folders whose results an older version of this script wrote (--outdated)."""
+    old, missing = [], []
+    for cam in cameras:
+        version = results_version(cam)
+        if version is None:
+            missing.append(cam)
+        elif version_key(version) < version_key(__version__):
+            old.append((cam, version))
+    print(f"{len(old)} of {len(cameras)} camera folder(s) have results older than version "
+          f"{__version__}" + (":" if old else "."))
+    for cam, version in old:
+        print(f"  {cam} ({version or 'no version recorded'})")
+    if missing:
+        print("Skipped, no results yet (run without --outdated to analyze): "
+              + ", ".join(map(str, missing)))
+    return [cam for cam, _ in old]
 
 
 def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
@@ -1951,14 +1996,14 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
         print(f"  WARNING: {camera_note}")
         for r in results:
             r.warnings.append(camera_note)
-    summary, patches = write_csvs(results, camera_dir)
     out = camera_dir / "dr_results.png"
     try:
         plot_results(results, camera_dir, out)
     except OSError as e:
         raise AnalysisError(f"could not write {out} ({e.strerror}); it is probably open in "
-                            f"another program. Close it and re-run. The CSVs were written: "
-                            f"{summary}, {patches}") from e
+                            f"another program. Close it and re-run. The CSVs were not "
+                            f"updated either.") from e
+    summary, patches = write_csvs(results, camera_dir)      # last: they record the version
     print(f"  -> {out}")
     print(f"  -> {summary}")
     print(f"  -> {patches}")
@@ -1973,6 +2018,10 @@ def main(argv=None):
     ap.add_argument("paths", nargs="+", type=Path,
                     help="camera folder(s) (e.g. samples/a7rv) or a parent folder of "
                          "camera folders (e.g. samples)")
+    ap.add_argument("--outdated", action="store_true",
+                    help="only re-analyze cameras whose dr_summary.csv was written by a version "
+                         f"older than this one ({__version__}) or records no version; cameras "
+                         "without results are skipped")
     ap.add_argument("--margin", type=float, default=0.25,
                     help="fraction of each patch trimmed on every side before measuring "
                          "(default 0.25 -> central 50%%)")
@@ -1997,6 +2046,8 @@ def main(argv=None):
                               if q.is_dir() and folder_iso(q) is None and is_camera_dir(q))
         else:
             cameras.append(p)           # a folder without RAW files is reported below
+    if args.outdated:
+        cameras = outdated_cameras(cameras)
 
     errors = []
     for cam in cameras:

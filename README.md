@@ -61,10 +61,14 @@ samples/
 
 # every camera folder under samples\
 .venv\Scripts\python dr_analysis.py samples
+
+# only the cameras whose results an older version of the script wrote
+.venv\Scripts\python dr_analysis.py samples --outdated
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--outdated` | off | Only re-analyze cameras whose `dr_summary.csv` was written by an older version of the script, or has no version. Cameras without results are skipped. The other options aren't remembered from the earlier run, so pass them again if you used any |
 | `--margin` | `0.25` | Fraction trimmed from each side of a patch before measuring (0.25 = central 50%) |
 | `--ev-step` | `1/3` | Camera exposure scale, used to turn nominal EXIF values into exact ones. Use `0.5` for half-stop cameras, `0` to take EXIF as-is |
 | `--coc-divisor` | `1442` | Circle of confusion = sensor diagonal / this (0.030 mm on full frame) |
@@ -75,13 +79,16 @@ Output, written into each camera folder:
 | File | Contents |
 |---|---|
 | `dr_results.png` | SNR vs. signal, noise vs. signal, DR vs. ISO, and a summary table |
-| `dr_summary.csv` | One row per ISO: noise model, DR results and checks |
+| `dr_summary.csv` | One row per ISO: noise model, DR results, checks, and the script version that wrote it (`analysis_version`) |
 | `dr_patches.csv` | Every patch measurement (one row per frame × patch × color) |
 | `debug\iso_<ISO>_patches.jpg` | Detected chart grid and measured patches. Check these when adding a new camera |
 
 If an ISO folder's name contains a number that doesn't match the ISO in a file's metadata,
 the run stops and lists the files to move. Other errors (e.g. the chart isn't found at one
 ISO) skip that ISO or camera; all errors are listed at the end and the script exits with code 1.
+
+The version is `__version__` in `dr_analysis.py`. Raise it with any change that can alter the
+results (including in `sensor_formats`), then run with `--outdated` to bring every camera up to date.
 
 ### `exposure.md` (cameras that don't record exposure data)
 
