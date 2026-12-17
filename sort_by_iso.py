@@ -12,12 +12,13 @@ Sort a camera folder's RAW files into ISO sub-folders based on the ISO in their 
 * --fix also re-files RAWs already inside an ISO folder whose ISO disagrees
   (the mismatch dr_analysis.py refuses to run with).
 * --dry-run prints the plan without moving anything.
+
+dr_analysis.py does the same (without --fix) to every camera folder it analyzes.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -61,7 +62,8 @@ def existing_iso_dir(camera_dir: Path, iso: int) -> Path:
 
 
 def sort_camera(camera_dir: Path, dry_run: bool, fix: bool) -> int:
-    print(f"=== {camera_dir} ===")
+    """Sort one camera folder and print what was done. Returns the number of files that could
+    not be sorted."""
     moves, no_iso, ok = plan(camera_dir, fix)
     if not moves:
         print("  Nothing to sort." + (f" ({ok} file(s) already in the right ISO folder)"
@@ -82,7 +84,7 @@ def sort_camera(camera_dir: Path, dry_run: bool, fix: bool) -> int:
         if not dry_run:
             dst_dir.mkdir(exist_ok=True)
             for p in group:
-                shutil.move(str(p), str(dst_dir / p.name))
+                p.rename(dst_dir / p.name)      # not shutil.move: it copies a locked file
         moved[iso] += 1
     for p in no_iso:
         problems += 1
@@ -124,6 +126,7 @@ def main(argv=None):
     for d in args.camera_dirs:
         if not d.is_dir():
             ap.error(f"{d} is not a folder")
+        print(f"=== {d} ===")
         problems += sort_camera(d, args.dry_run, args.fix)
     if problems:
         print(f"\n{problems} file(s) could not be sorted (see SKIP / LEFT above).")

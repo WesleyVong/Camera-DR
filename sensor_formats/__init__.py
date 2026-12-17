@@ -16,6 +16,8 @@ found) and used instead. A format module provides:
         used. Shared helpers (load_libraw, soft_clip, apply_flip) are in base.py;
         load_libraw is the generic LibRaw reader, for a module that corrects only part
         of LibRaw's data.
+    make_model(path) -> (make, model)      (optional)
+        for a new camera.json, if the format records them outside EXIF
 
 TIFFs reach a module only if LibRaw recognizes them as raw (dr_analysis.is_raw_file);
 processed TIFFs are never analysed.

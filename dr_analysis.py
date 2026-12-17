@@ -5,6 +5,9 @@ Folder layout (one folder per camera, optional per-ISO sub-folders):
 
     samples/<camera>/<iso>/*.ARW|*.CR3|*.NEF|...
 
+RAW files directly in a camera folder are first moved into per-ISO sub-folders (see
+sort_by_iso.py).
+
 For every ISO the script
   1. reads ISO, shutter and aperture of every file (EXIF, else LibRaw, else the ISO
      folder's exposure.md) and checks the ISO against the folder name (fails on mismatch),
@@ -49,6 +52,7 @@ import rawpy  # noqa: E402
 from scipy.ndimage import gaussian_filter1d, map_coordinates  # noqa: E402
 from scipy.optimize import least_squares, nnls  # noqa: E402
 
+from camera_info import create_camera_json  # noqa: E402
 from sensor_formats import handler_for  # noqa: E402
 from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E402
                                  load_libraw)
@@ -1959,11 +1963,47 @@ def outdated_cameras(cameras: list[Path]) -> list[Path]:
     return [cam for cam, _ in old]
 
 
-def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str]):
+def sort_loose_files(camera_dir: Path) -> None:
+    """Move RAW files lying directly in the camera folder into its ISO folders, as
+    sort_by_iso.py does. Not done in a folder that is an ISO folder itself (samples/a7rv/100),
+    nor in one with its own exposure.md, which has to stay with the files it describes.
+    Raises AnalysisError if a file can't be moved because its ISO folder already has one with
+    that name: the analysis would count a copied frame twice."""
+    if folder_iso(camera_dir.resolve()) is not None or (camera_dir / EXPOSURE_SHEET).is_file():
+        return
+    loose = [p for p in camera_dir.iterdir() if p.is_file() and is_raw_file(p)]
+    if not loose:
+        return
+    from sort_by_iso import sort_camera     # not at the top: sort_by_iso imports this module
+    try:
+        sort_camera(camera_dir, dry_run=False, fix=False)
+    except OSError as e:
+        raise AnalysisError(f"could not sort the RAW files into ISO folders ({e}). Close any "
+                            "program that has them open and re-run; files already moved are "
+                            "fine where they are.") from e
+    # a file without an ISO also stays; discover() explains what to do about that
+    clash = [p.name for p in loose if p.exists() and read_iso(p) is not None]
+    if clash:
+        raise AnalysisError(f"{len(clash)} RAW file(s) in {camera_dir} could not be moved, because "
+                            "their ISO folder already has a file with that name: "
+                            f"{', '.join(clash[:5])}{', ...' if len(clash) > 5 else ''}. Delete "
+                            "them if they are copies, else rename them, and re-run.")
+
+
+def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str],
+               new_info: list[str]):
     """Analyze one camera folder. An ISO that fails is reported, added to `errors` and left
-    out of the outputs. Raises AnalysisError if the camera can't be analyzed at all."""
+    out of the outputs. Raises AnalysisError if the camera can't be analyzed at all.
+    A camera.json created for the folder is added to `new_info`."""
     print(f"\n=== {camera_dir} ===")
+    sort_loose_files(camera_dir)
     groups = discover(camera_dir)
+    try:
+        created = create_camera_json(camera_dir, next(iter(groups.values()))[0].path)
+        if created:
+            new_info.append(created)
+    except Exception as e:      # the analysis does not need it: never stop for it
+        print(f"  WARNING: could not create camera.json: {e}")
     debug_dir = camera_dir / "debug" if debug else None
     results, failed = [], []
     for iso, metas in groups.items():
@@ -2049,14 +2089,20 @@ def main(argv=None):
     if args.outdated:
         cameras = outdated_cameras(cameras)
 
-    errors = []
+    errors, new_info = [], []
     for cam in cameras:
         try:
-            run_camera(cam, args.margin, not args.no_debug, errors)
+            run_camera(cam, args.margin, not args.no_debug, errors, new_info)
         except AnalysisError as e:
             errors.append(f"{cam}: {e}")
             sys.stdout.flush()
             print(f"\nERROR ({cam}): {e}", file=sys.stderr)
+    if new_info:
+        print(f"\nCreated {len(new_info)} camera.json with the make and model the files record; "
+              "check them and fill in the rest by hand:")
+        for line in new_info:
+            print(f"  {line}")
+        sys.stdout.flush()
     if errors:
         print(f"\n{len(errors)} error(s); these were skipped:", file=sys.stderr)
         for e in errors:

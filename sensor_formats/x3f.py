@@ -262,6 +262,27 @@ def dark_shield_areas(camf: dict, shape: tuple[int, int]) -> list[tuple[slice, s
 
 # --------------------------------------------------------------------------- handler
 
+def make_model(path: Path) -> tuple[str, str]:
+    """Make and model from the property list (PROP section), the only place the SD9 records
+    them."""
+    data = Path(path).read_bytes()
+    found = {}
+    directory = _u32(data, len(data) - 4)
+    for k in range(_u32(data, directory + 8)):
+        entry = directory + 12 + 12 * k
+        if data[entry + 8:entry + 12] != b"PROP":
+            continue
+        # header (24 bytes), then per property the offsets of its name and value, in
+        # characters, into the UTF-16 text that follows them
+        prop = _u32(data, entry)
+        count = _u32(data, prop + 8)
+        text = data[prop + 24 + 8 * count:prop + _u32(data, entry + 4)].decode("utf-16-le", "replace")
+        for i in range(count):
+            name, value = (text[_u32(data, prop + 24 + 8 * i + j):].split("\0")[0] for j in (0, 4))
+            found[name] = value.strip()
+    return found.get("CAMMANUF", ""), found.get("CAMMODEL", "")
+
+
 def load_raw(meta) -> RawFrame:
     """Raw layers with this frame's black level, measured on the declared dark-shield areas:
     the mean of each area, per layer, then the median over the areas. (x3f_tools pools all
