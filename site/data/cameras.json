@@ -33,6 +33,38 @@
    "debug_isos": []
   },
   {
+   "folder": "5d2",
+   "make": "Canon",
+   "model": "EOS 5D Mark II",
+   "release-year": 2008,
+   "sensor-info": {
+    "horizontal": 5616,
+    "vertical": 3744,
+    "width": 36,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "5dsr",
+   "make": "Canon",
+   "model": "EOS 5DS R",
+   "release-year": 2015,
+   "sensor-info": {
+    "horizontal": 8688,
+    "vertical": 5792,
+    "width": 36,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "a100",
    "make": "Sony",
    "model": "DSLR-A100",
@@ -139,6 +171,22 @@
     "width": 35.9,
     "height": 24,
     "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "a99ii",
+   "make": "Sony",
+   "model": "ILCA-99M2",
+   "release-year": 2016,
+   "sensor-info": {
+    "horizontal": 7952,
+    "vertical": 5304,
+    "width": 35.9,
+    "height": 24,
+    "technology": "BSI CMOS"
    },
    "has_patches": true,
    "has_png": false,
