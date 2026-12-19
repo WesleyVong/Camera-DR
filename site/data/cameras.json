@@ -401,6 +401,22 @@
    "debug_isos": []
   },
   {
+   "folder": "eos-t2i",
+   "make": "Canon",
+   "model": "EOS REBEL T2i",
+   "release-year": 2010,
+   "sensor-info": {
+    "horizontal": 5184,
+    "vertical": 3456,
+    "width": 22.3,
+    "height": 14.9,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "iphone18-wide",
    "make": "Apple",
    "model": "iPhone 18 Pro",
