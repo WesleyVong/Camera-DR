@@ -23,11 +23,13 @@ py -m venv .venv
 3. Switch to `DR_Grid.jpg` and shoot a bracket (e.g. −6, −3, 0, +3, +6 EV) without moving the camera.
 4. Repeat for each ISO.
 
-Copy the RAW files into one folder per camera, e.g. `samples\a7rv\`.
+Copy the RAW files into a numbered folder inside the camera's folder, e.g.
+`samples\a7rv\sample-1\`. The next independent test of the same camera goes into `sample-2\`, and
+the results are averaged.
 
 ## 2. Sort the shots by ISO: `sort_by_iso.py`
 
-You can skip this step: `dr_analysis.py` sorts any RAWs it finds directly in a camera folder the
+You can skip this step: `dr_analysis.py` sorts any RAWs it finds directly in a sample's folder the
 same way before it analyzes them. Run it yourself to preview the moves, or to repair wrongly
 sorted files with `--fix`, which `dr_analysis.py` never does.
 
@@ -51,11 +53,22 @@ The result should look like this:
 
 ```
 samples/
-  <camera>/          one folder per camera, any name
-    <iso>/           e.g. 100, ISO100, iso_3200
-      *.ARW|*.CR3|*.NEF|*.RAF|*.DNG|...   the bracketed frames for that ISO
-      exposure.md    only if the files don't record ISO/shutter/aperture
+  <camera>/            one folder per camera, any name
+    camera.json        the camera's specs
+    sample-1/          one test of the camera
+      camera.json      the same specs, plus this sample's owner and optional notes
+      <iso>/           e.g. 100, ISO100, iso_3200
+        *.ARW|*.CR3|*.NEF|*.RAF|*.DNG|...   the bracketed frames for that ISO
+        exposure.md    only if the files don't record ISO/shutter/aperture
+    sample-2/          another test of the same camera, if there is one
+      ...
 ```
+
+A camera folder with the ISO folders directly in it, without `sample-1`, works too.
+
+Don't put two tests into the same ISO folders: they would be analyzed as one bracket. Tests of
+different recording modes (compression, bit depth) aren't samples of the same thing either; give
+each mode its own camera folder, which can have samples of its own.
 
 ## 3. Analyze: `dr_analysis.py`
 
@@ -65,6 +78,9 @@ samples/
 
 # every camera folder under samples\
 .venv\Scripts\python dr_analysis.py samples
+
+# one sample of a camera, and the camera's average
+.venv\Scripts\python dr_analysis.py samples\a7rv\sample-2
 
 # only the cameras whose results an older version of the script wrote
 .venv\Scripts\python dr_analysis.py samples --outdated
@@ -78,7 +94,7 @@ samples/
 | `--coc-divisor` | `1442` | Circle of confusion = sensor diagonal / this (0.030 mm on full frame) |
 | `--no-debug` | off | Skip the patch-overlay images |
 
-Output, written into each camera folder:
+Output, written into each `sample-N` folder:
 
 | File | Contents |
 |---|---|
@@ -88,10 +104,25 @@ Output, written into each camera folder:
 | `camera.json` | Camera specs, with only the make and model filled in. Only created if the folder has none; see below |
 | `debug\iso_<ISO>_patches.jpg` | Detected chart grid and measured patches. Check these when adding a new camera |
 
-RAW files directly in the camera folder are first moved into ISO folders, as in step 2. This is
-skipped if you pass a single ISO folder (`samples\a7rv\100`), or if the camera folder has its own
-`exposure.md`. If an ISO folder already has a file with the same name, the camera is skipped with an
-error, because a copied frame would be counted twice.
+The camera folder gets the average of its samples, or the results of the only one:
+
+* `dr_summary.csv`: EDR and PDR are the mean over the samples in EV, each sample counting the same.
+  Read noise, gain and saturation are geometric means, so EDR is still log2(saturation / read
+  noise). Extra columns give the samples used (`n_samples`, `samples`) and the difference between
+  the highest and lowest (`engineering_dr_spread_ev`, `photographic_dr_spread_ev`).
+* `dr_patches.csv`: the patches of all samples. With several, the sample is in front of the file
+  name.
+* `camera.json`: the first sample's without `owner` and `notes`, if there is none yet.
+
+A value that one of the samples doesn't have is left blank. There is a warning where the samples'
+EDR or PDR differ by more than 0.25 EV, and at an ISO that not every sample has: samples differ, so
+that ISO isn't directly comparable with the others. If a sample can't be analyzed, the old average
+is kept and the run reports an error.
+
+RAW files directly in a sample's folder are first moved into ISO folders, as in step 2. This is
+skipped if you pass a single ISO folder (`samples\a7rv\sample-1\100`), or if the sample's folder
+has its own `exposure.md`. If an ISO folder already has a file with the same name, the sample is
+skipped with an error, because a copied frame would be counted twice.
 
 If an ISO folder's name contains a number that doesn't match the ISO in a file's metadata,
 the run stops and lists the files to move. Other errors (e.g. the chart isn't found at one
@@ -102,10 +133,13 @@ results (including in `sensor_formats`), then run with `--outdated` to bring eve
 
 ### `camera.json` (camera specs)
 
-A camera folder without a `camera.json` gets one with the `make` and `model` its RAW files record.
+A sample's folder without a `camera.json` gets one with the `make` and `model` its RAW files record.
 Check their spelling, mostly on Kodak bodies (`DCS620C` is a DCS 620), and fill in the rest by
 hand: `owner`, `release-year`, and the sensor's `horizontal` and `vertical` pixels, `width` and
 `height` in mm, and `technology`. An existing `camera.json` is never changed.
+
+In a `sample-N` folder it can also have `notes`, free text about that test. The scripts don't read
+`owner` or `notes`, and neither is published.
 
 ### `exposure.md` (cameras that don't record exposure data)
 

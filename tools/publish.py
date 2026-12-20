@@ -8,7 +8,8 @@ all the page needs (about 1.4 MB per camera). Two optional extras are left out b
 the site and the git history small:
     --png     dr_results.png (~0.8 MB per camera; the page redraws everything in it)
     --debug   debug\\iso_<ISO>_patches.jpg (~7 MB per camera; chart-detection overlays)
-Files published earlier that are no longer selected are removed.
+Both are per sample (samples\\<camera>\\sample-N\\), so they are only available for a camera with a
+single sample. Files published earlier that are no longer selected are removed.
 RAW files are never touched. Writes site\\data\\cameras.json, the list of camera folders the page
 reads (a static host can't list directories), with the make, model, release year and sensor specs
 from each folder's camera.json where it has them (only those fields, never the owner; camera.json
@@ -42,14 +43,22 @@ INFO_SENSOR = "sensor-info"
 SENSOR_NUMBERS = ("horizontal", "vertical", "width", "height")   # px, px, mm, mm
 SENSOR_TEXT = ("technology",)
 DEBUG_RE = re.compile(r"iso_(\d+)_patches\.jpg$", re.I)
+SAMPLE_RE = re.compile(r"sample[\s_-]*\d+", re.I)     # as in dr_analysis.py (sample_number)
 
 
 def camera_files(cam_dir: Path, debug: bool = True, png: bool = True) -> dict[str, Path]:
-    """Published name (relative to the camera folder, '/'-separated) -> source file."""
-    names = CAMERA_FILES + ((PNG_FILE,) if png else ())
-    out = {name: cam_dir / name for name in names if (cam_dir / name).is_file()}
-    if debug and (cam_dir / "debug").is_dir():
-        for p in sorted((cam_dir / "debug").iterdir()):
+    """Published name (relative to the camera folder, '/'-separated) -> source file. The PNG and
+    the overlays are those of the camera's only sample; with several there are none, since the
+    camera folder then holds an average."""
+    out = {name: cam_dir / name for name in CAMERA_FILES if (cam_dir / name).is_file()}
+    samples = [d for d in cam_dir.iterdir() if d.is_dir() and SAMPLE_RE.fullmatch(d.name.strip())]
+    if len(samples) > 1:
+        return out
+    src = samples[0] if samples else cam_dir
+    if png and (src / PNG_FILE).is_file():
+        out[PNG_FILE] = src / PNG_FILE
+    if debug and (src / "debug").is_dir():
+        for p in sorted((src / "debug").iterdir()):
             if p.is_file() and DEBUG_RE.match(p.name):
                 out[f"debug/{p.name}"] = p
     return out

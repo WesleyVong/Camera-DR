@@ -2,6 +2,9 @@
 the make and model read from a RAW file. Everything else is left blank to fill in by hand; in
 particular the owner is never taken from a file, not even from an EXIF artist or owner tag.
 An existing camera.json is never changed.
+
+With sample-N folders, each has a camera.json with that sample's owner and optionally notes, and
+the camera folder has a general one without either.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import rawpy
 from sensor_formats import handler_for
 
 CAMERA_INFO = "camera.json"
+SAMPLE_FIELDS = ("owner", "notes")      # about one sample, so not in a general camera.json
 
 # Brand names as they are normally written; EXIF has them as "NIKON CORPORATION", "SONY", ...
 # A name that contains another one comes first.
@@ -72,16 +76,34 @@ def brand_and_model(make: str, model: str) -> tuple[str, str]:
     return brand, model
 
 
-def create_camera_json(camera_dir: Path, raw_file: Path) -> str | None:
-    """Create the folder's camera.json from one of its RAW files unless it has one. Returns a
-    line for the report, or None if nothing was created."""
+def _write_new(path: Path, info: dict) -> str:
+    """Write a new camera.json. Returns a line for the report."""
+    with open(path, "x", encoding="utf-8") as fh:       # "x": never overwrite
+        json.dump(info, fh, indent=4, ensure_ascii=False)
+    name = f"{info.get('make') or ''} {info.get('model') or ''}".strip()
+    return f"{path}: {name or 'the files do not name the make and model'}"
+
+
+def create_general_json(camera_dir: Path, sample_dir: Path) -> str | None:
+    """Create the general camera.json of a camera with sample-N folders from one sample's, unless
+    it has one. Returns a line for the report, or None if nothing was created."""
+    path = camera_dir / CAMERA_INFO
+    if path.exists():
+        return None
+    info = json.loads((sample_dir / CAMERA_INFO).read_text(encoding="utf-8-sig"))
+    return _write_new(path, {k: v for k, v in info.items() if k not in SAMPLE_FIELDS})
+
+
+def create_camera_json(camera_dir: Path, raw_file: Path, is_sample: bool = False) -> str | None:
+    """Create the folder's camera.json from one of its RAW files unless it has one; a sample-N
+    folder's also gets an empty notes field. Returns a line for the report, or None if nothing
+    was created."""
     path = camera_dir / CAMERA_INFO
     if path.exists():
         return None
     make, model = brand_and_model(*_recorded_make_model(raw_file))
-    info = {"make": make, "model": model, "owner": "", "release-year": None,
+    info = {"make": make, "model": model, "owner": "", **({"notes": ""} if is_sample else {}),
+            "release-year": None,
             "sensor-info": {"horizontal": None, "vertical": None, "width": None, "height": None,
                             "technology": ""}}
-    with open(path, "x", encoding="utf-8") as fh:       # "x": never overwrite
-        json.dump(info, fh, indent=4, ensure_ascii=False)
-    return f"{path}: {f'{make} {model}'.strip() or 'the files do not name the make and model'}"
+    return _write_new(path, info)

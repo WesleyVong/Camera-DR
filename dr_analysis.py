@@ -1,12 +1,15 @@
 """
 Camera dynamic-range analysis from bracketed RAW shots of DR_Grid.jpg on a monitor.
 
-Folder layout (one folder per camera, optional per-ISO sub-folders):
+Folder layout (one folder per camera, in it one per test of that camera, optional per-ISO
+sub-folders):
 
-    samples/<camera>/<iso>/*.ARW|*.CR3|*.NEF|...
+    samples/<camera>/sample-1/<iso>/*.ARW|*.CR3|*.NEF|...
+    samples/<camera>/sample-2/<iso>/...
 
-RAW files directly in a camera folder are first moved into per-ISO sub-folders (see
-sort_by_iso.py).
+Each sample is analyzed on its own, and the average of their results goes into the camera folder.
+A camera folder without sample-N folders (samples/<camera>/<iso>/...) is analyzed as it is. RAW
+files directly in a sample's folder are first moved into per-ISO sub-folders (see sort_by_iso.py).
 
 For every ISO the script
   1. reads ISO, shutter and aperture of every file (EXIF, else LibRaw, else the ISO
@@ -52,7 +55,7 @@ import rawpy  # noqa: E402
 from scipy.ndimage import gaussian_filter1d, map_coordinates  # noqa: E402
 from scipy.optimize import least_squares, nnls  # noqa: E402
 
-from camera_info import create_camera_json  # noqa: E402
+from camera_info import create_camera_json, create_general_json  # noqa: E402
 from sensor_formats import handler_for  # noqa: E402
 from sensor_formats.base import (AnalysisError, RawFrame, Saturation,  # noqa: E402
                                  load_libraw)
@@ -77,6 +80,7 @@ RAW_EXTENSIONS = {
 # 520/620 generation) store their raw data in one. is_raw_file lets LibRaw tell them apart.
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 EXPOSURE_SHEET = "exposure.md"   # per-folder exposure table for files without metadata
+SAMPLE_SPREAD = 0.25    # EV: samples of one camera whose EDR or PDR differ by more get a warning
 
 GRID_COLS = 11          # DR_Grid.jpg layout
 GRID_ROWS = 7
@@ -313,6 +317,25 @@ def folder_iso(folder: Path) -> int | None:
     Names like 'a7rv' or 'R5' are camera names, not ISOs."""
     m = re.fullmatch(r"(?i)(?:iso[\s_-]*)?(\d+)", folder.name.strip())
     return int(m.group(1)) if m else None
+
+
+def sample_number(folder: Path) -> int | None:
+    """N of a 'sample-N' folder (one test of a camera), else None."""
+    m = re.fullmatch(r"(?i)sample[\s_-]*(\d+)", folder.name.strip())
+    return int(m.group(1)) if m else None
+
+
+def sample_dirs(camera_dir: Path) -> list[Path]:
+    """The camera folder's sample-N folders by number; empty if it has its ISO folders directly
+    in the camera folder."""
+    return sorted((d for d in camera_dir.iterdir() if d.is_dir() and sample_number(d) is not None),
+                  key=lambda d: (sample_number(d), d.name))
+
+
+def camera_label(camera_dir: Path) -> str:
+    """Folder name for the outputs, with the camera's in front for a sample-N folder."""
+    d = camera_dir.resolve()
+    return f"{d.parent.name}/{d.name}" if sample_number(d) is not None else camera_dir.name
 
 
 def is_raw_file(path: Path) -> bool:
@@ -1825,7 +1848,7 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
     name = f"{meta0.make} {meta0.model}".strip() or camera_dir.name
     fig.text(0.06, 1 - 0.42 / fig_h, f"{name} — dynamic range", fontsize=17, color=INK,
              weight="bold")
-    fig.text(0.06, 1 - 0.68 / fig_h, f"{camera_dir.name}  ·  {n} ISO settings  ·  "
+    fig.text(0.06, 1 - 0.68 / fig_h, f"{camera_label(camera_dir)}  ·  {n} ISO settings  ·  "
              f"{sum(len(r.frames) for r in results)} RAW frames  ·  "
              f"chart: DR_Grid {GRID_COLS}×{GRID_ROWS}", fontsize=10, color=INK_2)
     fig.savefig(out_path, dpi=130, facecolor=SURFACE)
@@ -1835,7 +1858,10 @@ def plot_results(results: list[IsoResult], camera_dir: Path, out_path: Path):
 # --------------------------------------------------------------------------- driver
 
 def is_camera_dir(d: Path) -> bool:
-    """A folder of camera files: RAW, or TIFFs (analysed if raw, else reported)."""
+    """A folder of camera files: RAW, or TIFFs (analysed if raw, else reported), or a camera
+    with such files in its sample-N folders."""
+    if any(is_camera_dir(s) for s in sample_dirs(d)):
+        return True
     exts = RAW_EXTENSIONS | TIFF_EXTENSIONS
     return any(p.suffix.lower() in exts for p in d.glob("*")) or any(
         p.suffix.lower() in exts for p in d.glob("*/*"))
@@ -1904,7 +1930,7 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
             meas = [m for m in r.measured_ev if math.isfinite(m)]
             g = r.fit.gain_e_per_dn
             wr.writerow([
-                camera_dir.name, meta0.make, meta0.model, r.iso, len(r.frames),
+                camera_label(camera_dir), meta0.make, meta0.model, r.iso, len(r.frames),
                 _num(min(r.rel_ev)), _num(max(r.rel_ev)),
                 _num(min(meas)) if meas else "", _num(max(meas)) if meas else "",
                 _num(r.bracket_slope),
@@ -1923,6 +1949,123 @@ def write_csvs(results: list[IsoResult], camera_dir: Path) -> tuple[Path, Path]:
                 " | ".join(r.warnings), __version__,
             ])
     return summary, patches
+
+
+def _read_csv(path: Path) -> list[dict]:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        return list(csv.DictReader(fh))
+
+
+# How average_samples combines the columns of dr_summary.csv. Scale-like values get the geometric
+# mean, the mean in stops: with it, EDR = log2(saturation / read noise) and PDR = log2(saturation
+# / PDR signal) also hold for the averages. Columns not named here get the arithmetic mean.
+AVG_GEOMETRIC = re.compile(r"saturation_dn|read_noise_dn|read_noise_e|full_well_e|pdr_signal_dn|"
+                           r"pair_(read_noise|gain_e_per)_dn|gain_\w+|channel_scale_\w+")
+AVG_SUM = {"n_frames", "n_patch_measurements"}
+AVG_MIN = {"bracket_exif_min_ev", "bracket_measured_min_ev"}
+AVG_MAX = {"bracket_exif_max_ev", "bracket_measured_max_ev", "read_noise_extrapolated",
+           "noise_reduction"}
+AVG_TEXT = {"saturation_source", "noise_model"}                         # the different ones
+AVG_SAME = ("make", "model", "sensor_width_px", "sensor_height_px")     # expected to be equal
+
+
+def _average_cell(col: str, cells: list[str]):
+    """The samples' values of one dr_summary.csv column at one ISO, combined. Blank if a sample
+    doesn't have the value: the others alone wouldn't be comparable with the averages."""
+    if col in AVG_TEXT:
+        return " / ".join(dict.fromkeys(c for c in cells if c))
+    if "" in cells:
+        return ""
+    x = [float(c) for c in cells]
+    if col in AVG_SUM:
+        return int(sum(x))
+    if col in AVG_MIN or col in AVG_MAX:
+        return _num(min(x) if col in AVG_MIN else max(x))
+    if AVG_GEOMETRIC.fullmatch(col):
+        return _num(math.prod(x) ** (1 / len(x)))
+    return _num(sum(x) / len(x))
+
+
+def average_samples(camera_dir: Path, samples: list[Path]) -> None:
+    """Write the average of the samples' results into the camera folder: dr_summary.csv with one
+    row per ISO, every sample counting the same, and dr_patches.csv with all their patches.
+    Reads the CSVs in the sample folders, so one sample can be re-analyzed without the others.
+    A single sample's results are passed on as they are.
+
+    An ISO that only some samples have is averaged over those and gets a warning: samples differ
+    by a few tenths of a stop, so it doesn't line up with ISOs averaged over other samples."""
+    several = len(samples) > 1
+    if several:
+        print(f"\n=== {camera_dir}: average of {', '.join(s.name for s in samples)} ===")
+    data = {s.name: _read_csv(s / "dr_summary.csv") for s in samples}
+    every = [r for rows in data.values() for r in rows]
+    if len({float(r["coc_divisor"]) for r in every}) > 1:
+        raise AnalysisError("average not updated: the samples were analyzed with different "
+                            "--coc-divisor values. Re-run the whole camera folder.")
+    notes = []
+    for col in AVG_SAME:
+        values = list(dict.fromkeys(r[col] for r in every))
+        if len(values) > 1:
+            notes.append(f"the samples differ in {col} ({', '.join(values)}): check that they are "
+                         "the same camera in the same recording mode")
+    for note in notes:
+        print(f"  WARNING: {note}")
+
+    # the first sample's columns, plus the per-color ones only other samples have
+    cols = list(dict.fromkeys(c for r in every for c in r
+                              if c not in ("warnings", "analysis_version")))
+    out = []
+    for iso in sorted({int(r["iso"]) for r in every}):
+        rows = {name: r for name, rs in data.items() for r in rs if int(r["iso"]) == iso}
+        row = {c: _average_cell(c, [r.get(c) or "" for r in rows.values()])
+               for c in cols if c not in ("camera_folder", *AVG_SAME)}
+        row |= {"camera_folder": camera_dir.resolve().name, **{c: every[0][c] for c in AVG_SAME}}
+        row |= {"n_samples": len(rows), "samples": " ".join(rows)}
+        warnings, shown = [], []
+        if len(rows) < len(samples):
+            warnings.append(f"only {' and '.join(rows)} of {len(samples)} samples tested at this "
+                            "ISO: not directly comparable with the other ISOs")
+        for label, key in (("EDR", "engineering_dr"), ("PDR", "photographic_dr")):
+            each = [r[f"{key}_ev"] for r in rows.values()]
+            x = [float(e) for e in each if e]
+            spread = max(x) - min(x) if len(x) > 1 else float("nan")
+            row[f"{key}_spread_ev"] = _num(spread)
+            per = ", ".join(f"{float(e):.2f}" if e else "none" for e in each)
+            avg = row[f"{key}_ev"]
+            shown.append(f"{label} {f'{float(avg):.2f} EV' if avg != '' else 'none'} ({per})")
+            if spread > SAMPLE_SPREAD:
+                warnings.append(f"the samples' {label} differs by {spread:.2f} EV ({per})")
+        if len({r["noise_model"] for r in rows.values()}) > 1:
+            warnings.append("the samples' noise models are of different kinds ("
+                            + ", ".join(f"{n}: {r['noise_model']}" for n, r in rows.items()) + ")")
+        if several:
+            print(f"  ISO {iso}: {' | '.join(shown)}")
+        for w in warnings:
+            print(f"         WARNING: {w}")
+        warnings += notes + [f"{n}: {w}" if several else w for n, r in rows.items()
+                             for w in r["warnings"].split(" | ") if w]
+        row["warnings"] = " | ".join(warnings)
+        # the oldest, so that --outdated finds the camera if any sample is
+        row["analysis_version"] = min((r.get("analysis_version") or "" for r in rows.values()),
+                                      key=version_key)
+        out.append(row)
+    cols += ["n_samples", "samples", "engineering_dr_spread_ev", "photographic_dr_spread_ev",
+             "warnings", "analysis_version"]
+
+    patches, summary = camera_dir / "dr_patches.csv", camera_dir / "dr_summary.csv"
+    points = [{**r, "file": f"{s.name}/{r['file']}"} if several else r    # names can repeat
+              for s in samples for r in _read_csv(s / "dr_patches.csv")]
+    try:
+        for path, fields, rows in ((patches, list(points[0]), points), (summary, cols, out)):
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                wr = csv.DictWriter(fh, fields)
+                wr.writeheader()
+                wr.writerows(rows)
+    except OSError as e:
+        raise AnalysisError(f"could not write {path} ({e.strerror}); it is probably open in "
+                            "another program. Close it and re-run.") from e
+    print(f"  -> {summary}")
+    print(f"  -> {patches}")
 
 
 def results_version(camera_dir: Path) -> str | None:
@@ -1999,7 +2142,8 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str],
     sort_loose_files(camera_dir)
     groups = discover(camera_dir)
     try:
-        created = create_camera_json(camera_dir, next(iter(groups.values()))[0].path)
+        created = create_camera_json(camera_dir, next(iter(groups.values()))[0].path,
+                                     is_sample=sample_number(camera_dir.resolve()) is not None)
         if created:
             new_info.append(created)
     except Exception as e:      # the analysis does not need it: never stop for it
@@ -2051,13 +2195,68 @@ def run_camera(camera_dir: Path, margin: float, debug: bool, errors: list[str],
         print(f"  -> {debug_dir}{Path('/')}iso_*_patches.jpg (patch detection overlays)")
 
 
+def run_samples(camera_dir: Path, samples: list[Path], margin: float, debug: bool,
+                errors: list[str], new_info: list[str]):
+    """Analyze each sample-N folder of a camera as run_camera does, then average them. Raises
+    AnalysisError, leaving the old average alone, if a sample can't be analyzed at all."""
+    outside = sorted({q.relative_to(camera_dir).parts[0] for glob in ("*", "*/*")
+                      for q in camera_dir.glob(glob) if is_raw_file(q)}
+                     - {s.name for s in samples})
+    if outside:
+        raise AnalysisError(f"RAW files both in and outside the sample-N folders (outside: "
+                            f"{', '.join(outside[:8])}{', ...' if len(outside) > 8 else ''}). "
+                            "Move them into a sample-N folder of their own.")
+    failed = []
+    for s in samples:
+        try:
+            run_camera(s, margin, debug, errors, new_info)
+        except AnalysisError as e:
+            if len(samples) == 1:
+                raise               # reported by main; there is no average to speak of
+            failed.append(s.name)
+            errors.append(f"{s}: {e}")
+            sys.stdout.flush()
+            print(f"\nERROR ({s}): {e}", file=sys.stderr)
+    try:
+        created = create_general_json(camera_dir, samples[0])
+        if created:
+            new_info.append(created)
+    except Exception as e:      # the analysis does not need it: never stop for it
+        print(f"\n  WARNING: could not create {camera_dir / 'camera.json'} from the one in "
+              f"{samples[0].name}: {e}")
+    if failed:
+        raise AnalysisError(f"average not updated, because {', '.join(failed)} could not be "
+                            "analyzed")
+    average_samples(camera_dir, samples)
+
+
+def analyze(path: Path, margin: float, debug: bool, errors: list[str], new_info: list[str]):
+    """Analyze a camera folder, with or without sample-N folders, or a single sample-N folder,
+    which also updates its camera's average."""
+    samples = sample_dirs(path)
+    if samples:
+        run_samples(path, samples, margin, debug, errors, new_info)
+        return
+    run_camera(path, margin, debug, errors, new_info)
+    if sample_number(path.resolve()) is not None:
+        camera_dir = path.resolve().parent
+        samples = sample_dirs(camera_dir)
+        missing = [s.name for s in samples if results_version(s) is None]
+        if missing:
+            print(f"  The average in {camera_dir} was not updated: no results yet for "
+                  f"{', '.join(missing)}")
+        else:
+            average_samples(camera_dir, samples)
+
+
 def main(argv=None):
     global EV_STEP, COC_DIVISOR
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+", type=Path,
-                    help="camera folder(s) (e.g. samples/a7rv) or a parent folder of "
-                         "camera folders (e.g. samples)")
+                    help="camera folder(s) (e.g. samples/a7rv), a parent folder of camera "
+                         "folders (e.g. samples), or one sample of a camera "
+                         "(e.g. samples/a7rv/sample-2)")
     ap.add_argument("--outdated", action="store_true",
                     help="only re-analyze cameras whose dr_summary.csv was written by a version "
                          f"older than this one ({__version__}) or records no version; cameras "
@@ -2081,7 +2280,9 @@ def main(argv=None):
     for p in args.paths:
         if not p.is_dir():
             ap.error(f"{p} is not a folder")
-        if any(q.is_dir() and is_camera_dir(q) and folder_iso(q) is None for q in p.iterdir()):
+        if sample_dirs(p):
+            cameras.append(p)           # one camera with several samples
+        elif any(q.is_dir() and is_camera_dir(q) and folder_iso(q) is None for q in p.iterdir()):
             cameras += sorted(q for q in p.iterdir()
                               if q.is_dir() and folder_iso(q) is None and is_camera_dir(q))
         else:
@@ -2092,7 +2293,7 @@ def main(argv=None):
     errors, new_info = [], []
     for cam in cameras:
         try:
-            run_camera(cam, args.margin, not args.no_debug, errors, new_info)
+            analyze(cam, args.margin, not args.no_debug, errors, new_info)
         except AnalysisError as e:
             errors.append(f"{cam}: {e}")
             sys.stdout.flush()

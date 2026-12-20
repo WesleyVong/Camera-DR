@@ -23,7 +23,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from dr_analysis import folder_iso, is_raw_file, read_iso
+from dr_analysis import folder_iso, is_raw_file, read_iso, sample_dirs
 
 
 def companions(raw: Path) -> list[Path]:
@@ -126,8 +126,9 @@ def main(argv=None):
     for d in args.camera_dirs:
         if not d.is_dir():
             ap.error(f"{d} is not a folder")
-        print(f"=== {d} ===")
-        problems += sort_camera(d, args.dry_run, args.fix)
+        for s in sample_dirs(d) or [d]:         # each sample-N folder has its own ISO folders
+            print(f"=== {s} ===")
+            problems += sort_camera(s, args.dry_run, args.fix)
     if problems:
         print(f"\n{problems} file(s) could not be sorted (see SKIP / LEFT above).")
     return 1 if problems else 0

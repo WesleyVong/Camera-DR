@@ -1,423 +1,7 @@
 {
  "cameras": [
   {
-   "folder": "14n",
-   "make": "Kodak",
-   "model": "DCS Pro 14n",
-   "release-year": 2002,
-   "sensor-info": {
-    "horizontal": 4500,
-    "vertical": 3000,
-    "width": 36,
-    "height": 24,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "1dxii",
-   "make": "Canon",
-   "model": "EOS-1D X Mark II",
-   "release-year": 2016,
-   "sensor-info": {
-    "horizontal": 5472,
-    "vertical": 3648,
-    "width": 35.9,
-    "height": 23.9,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "5d2",
-   "make": "Canon",
-   "model": "EOS 5D Mark II",
-   "release-year": 2008,
-   "sensor-info": {
-    "horizontal": 5616,
-    "vertical": 3744,
-    "width": 36,
-    "height": 24,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "5dsr",
-   "make": "Canon",
-   "model": "EOS 5DS R",
-   "release-year": 2015,
-   "sensor-info": {
-    "horizontal": 8688,
-    "vertical": 5792,
-    "width": 36,
-    "height": 24,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a100",
-   "make": "Sony",
-   "model": "DSLR-A100",
-   "release-year": 2006,
-   "sensor-info": {
-    "horizontal": 3872,
-    "vertical": 2592,
-    "width": 23.6,
-    "height": 15.8,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a350",
-   "make": "Sony",
-   "model": "DSLR-A350",
-   "release-year": 2008,
-   "sensor-info": {
-    "horizontal": 4592,
-    "vertical": 3056,
-    "width": 23.5,
-    "height": 15.7,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a6400-14bit",
-   "make": "Sony",
-   "model": "ILCE-6400",
-   "release-year": 2019,
-   "sensor-info": {
-    "horizontal": 6000,
-    "vertical": 4000,
-    "width": 23.5,
-    "height": 15.6,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a7rv-12bit",
-   "make": "Sony",
-   "model": "ILCE-7RM5",
-   "release-year": 2022,
-   "sensor-info": {
-    "horizontal": 9504,
-    "vertical": 6336,
-    "width": 35.7,
-    "height": 23.8,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a7rv-14bit",
-   "make": "Sony",
-   "model": "ILCE-7RM5",
-   "release-year": 2022,
-   "sensor-info": {
-    "horizontal": 9504,
-    "vertical": 6336,
-    "width": 35.7,
-    "height": 23.8,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a7rv-uncompressed",
-   "make": "Sony",
-   "model": "ILCE-7RM5",
-   "release-year": 2022,
-   "sensor-info": {
-    "horizontal": 9504,
-    "vertical": 6336,
-    "width": 35.7,
-    "height": 23.8,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a900",
-   "make": "Sony",
-   "model": "DSLR-A900",
-   "release-year": 2008,
-   "sensor-info": {
-    "horizontal": 6048,
-    "vertical": 4032,
-    "width": 35.9,
-    "height": 24,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "a99ii",
-   "make": "Sony",
-   "model": "ILCA-99M2",
-   "release-year": 2016,
-   "sensor-info": {
-    "horizontal": 7952,
-    "vertical": 5304,
-    "width": 35.9,
-    "height": 24,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "d1",
-   "make": "Nikon",
-   "model": "D1",
-   "release-year": 1999,
-   "sensor-info": {
-    "horizontal": 2000,
-    "vertical": 1312,
-    "width": 23.7,
-    "height": 15.6,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "d200",
-   "make": "Nikon",
-   "model": "D200",
-   "release-year": 2005,
-   "sensor-info": {
-    "horizontal": 3872,
-    "vertical": 2592,
-    "width": 23.6,
-    "height": 15.8,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "d70",
-   "make": "Nikon",
-   "model": "D70",
-   "release-year": 2004,
-   "sensor-info": {
-    "horizontal": 3008,
-    "vertical": 2000,
-    "width": 23.7,
-    "height": 15.6,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "d810",
-   "make": "Nikon",
-   "model": "D810",
-   "release-year": 2014,
-   "sensor-info": {
-    "horizontal": 7360,
-    "vertical": 4912,
-    "width": 35.9,
-    "height": 24,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "d850",
-   "make": "Nikon",
-   "model": "D850",
-   "release-year": 2017,
-   "sensor-info": {
-    "horizontal": 8256,
-    "vertical": 5504,
-    "width": 35.9,
-    "height": 23.9,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dcs620",
-   "make": "Kodak",
-   "model": "DCS 620",
-   "release-year": 1999,
-   "sensor-info": {
-    "horizontal": 1728,
-    "vertical": 1152,
-    "width": 22.5,
-    "height": 15,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dcs645m",
-   "make": "Kodak",
-   "model": "DCS Pro Back 645M",
-   "release-year": 2002,
-   "sensor-info": {
-    "horizontal": 4072,
-    "vertical": 4072,
-    "width": 36.7,
-    "height": 36.7,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dcs660",
-   "make": "Kodak",
-   "model": "DCS 660",
-   "release-year": 1999,
-   "sensor-info": {
-    "horizontal": 3040,
-    "vertical": 2008,
-    "width": 27.6,
-    "height": 18.4,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dcs720x",
-   "make": "Kodak",
-   "model": "DCS 720x",
-   "release-year": 2001,
-   "sensor-info": {
-    "horizontal": 1728,
-    "vertical": 1152,
-    "width": 22.5,
-    "height": 15,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dimage-a2",
-   "make": "Konica Minolta",
-   "model": "DiMAGE A2",
-   "release-year": 2004,
-   "sensor-info": {
-    "horizontal": 3264,
-    "vertical": 2448,
-    "width": 8.8,
-    "height": 6.6,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dp1s",
-   "make": "Sigma",
-   "model": "DP1s",
-   "release-year": 2009,
-   "sensor-info": {
-    "horizontal": 2640,
-    "vertical": 1760,
-    "width": 20.7,
-    "height": 13.8,
-    "technology": "Foveon"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "dp2-merrill",
-   "make": "Sigma",
-   "model": "DP2 Merrill",
-   "release-year": 2012,
-   "sensor-info": {
-    "horizontal": 4704,
-    "vertical": 3136,
-    "width": 23.5,
-    "height": 15.7,
-    "technology": "Foveon"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "eos-d30",
-   "make": "Canon",
-   "model": "EOS D30",
-   "release-year": 2000,
-   "sensor-info": {
-    "horizontal": 2160,
-    "vertical": 1440,
-    "width": 22.7,
-    "height": 15.1,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "eos-t2i",
-   "make": "Canon",
-   "model": "EOS REBEL T2i",
-   "release-year": 2010,
-   "sensor-info": {
-    "horizontal": 5184,
-    "vertical": 3456,
-    "width": 22.3,
-    "height": 14.9,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "iphone18-wide",
+   "folder": "apple-iphone-18-pro",
    "make": "Apple",
    "model": "iPhone 18 Pro",
    "release-year": 2026,
@@ -433,7 +17,103 @@
    "debug_isos": []
   },
   {
-   "folder": "IS-Pro",
+   "folder": "canon-eos-1d-x-mark-ii",
+   "make": "Canon",
+   "model": "EOS-1D X Mark II",
+   "release-year": 2016,
+   "sensor-info": {
+    "horizontal": 5472,
+    "vertical": 3648,
+    "width": 35.9,
+    "height": 23.9,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "canon-eos-5d-mark-ii",
+   "make": "Canon",
+   "model": "EOS 5D Mark II",
+   "release-year": 2008,
+   "sensor-info": {
+    "horizontal": 5616,
+    "vertical": 3744,
+    "width": 36,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "canon-eos-5ds-r",
+   "make": "Canon",
+   "model": "EOS 5DS R",
+   "release-year": 2015,
+   "sensor-info": {
+    "horizontal": 8688,
+    "vertical": 5792,
+    "width": 36,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "canon-eos-d30",
+   "make": "Canon",
+   "model": "EOS D30",
+   "release-year": 2000,
+   "sensor-info": {
+    "horizontal": 2160,
+    "vertical": 1440,
+    "width": 22.7,
+    "height": 15.1,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "canon-eos-rebel-t2i",
+   "make": "Canon",
+   "model": "EOS REBEL T2i",
+   "release-year": 2010,
+   "sensor-info": {
+    "horizontal": 5184,
+    "vertical": 3456,
+    "width": 22.3,
+    "height": 14.9,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "canon-powershot-g7-x-mark-ii",
+   "make": "Canon",
+   "model": "PowerShot G7 X Mark II",
+   "release-year": 2016,
+   "sensor-info": {
+    "horizontal": 5472,
+    "vertical": 3648,
+    "width": 13.2,
+    "height": 8.8,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "fujifilm-is-pro",
    "make": "Fujifilm",
    "model": "IS Pro",
    "release-year": 2007,
@@ -449,15 +129,15 @@
    "debug_isos": []
   },
   {
-   "folder": "istD",
-   "make": "Pentax",
-   "model": "*ist D",
-   "release-year": 2003,
+   "folder": "kodak-dcs-620",
+   "make": "Kodak",
+   "model": "DCS 620",
+   "release-year": 1999,
    "sensor-info": {
-    "horizontal": 3008,
-    "vertical": 2008,
-    "width": 23.5,
-    "height": 15.7,
+    "horizontal": 1728,
+    "vertical": 1152,
+    "width": 22.5,
+    "height": 15,
     "technology": "CCD"
    },
    "has_patches": true,
@@ -465,15 +145,47 @@
    "debug_isos": []
   },
   {
-   "folder": "j1",
-   "make": "Nikon",
-   "model": "1 J1",
-   "release-year": 2011,
+   "folder": "kodak-dcs-660",
+   "make": "Kodak",
+   "model": "DCS 660",
+   "release-year": 1999,
    "sensor-info": {
-    "horizontal": 3872,
-    "vertical": 2592,
-    "width": 13.2,
-    "height": 8.8,
+    "horizontal": 3040,
+    "vertical": 2008,
+    "width": 27.6,
+    "height": 18.4,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "kodak-dcs-720x",
+   "make": "Kodak",
+   "model": "DCS 720x",
+   "release-year": 2001,
+   "sensor-info": {
+    "horizontal": 1728,
+    "vertical": 1152,
+    "width": 22.5,
+    "height": 15,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "kodak-dcs-pro-14n",
+   "make": "Kodak",
+   "model": "DCS Pro 14n",
+   "release-year": 2002,
+   "sensor-info": {
+    "horizontal": 4500,
+    "vertical": 3000,
+    "width": 36,
+    "height": 24,
     "technology": "FSI CMOS"
    },
    "has_patches": true,
@@ -481,15 +193,31 @@
    "debug_isos": []
   },
   {
-   "folder": "k-x",
-   "make": "Pentax",
-   "model": "K-x",
-   "release-year": 2009,
+   "folder": "kodak-dcs-pro-back-645m",
+   "make": "Kodak",
+   "model": "DCS Pro Back 645M",
+   "release-year": 2002,
    "sensor-info": {
-    "horizontal": 4288,
-    "vertical": 2848,
-    "width": 23.6,
-    "height": 15.8,
+    "horizontal": 4072,
+    "vertical": 4072,
+    "width": 36.7,
+    "height": 36.7,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "kodak-dcs-pro-slr-n",
+   "make": "Kodak",
+   "model": "DCS Pro SLR/n",
+   "release-year": 2004,
+   "sensor-info": {
+    "horizontal": 4500,
+    "vertical": 3000,
+    "width": 36,
+    "height": 24,
     "technology": "FSI CMOS"
    },
    "has_patches": true,
@@ -497,7 +225,39 @@
    "debug_isos": []
   },
   {
-   "folder": "km7d",
+   "folder": "kodak-nc2000e",
+   "make": "Kodak",
+   "model": "NC2000e",
+   "release-year": 1996,
+   "sensor-info": {
+    "horizontal": 1268,
+    "vertical": 1012,
+    "width": 20.5,
+    "height": 16.4,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "konica-minolta-dimage-a2",
+   "make": "Konica Minolta",
+   "model": "DiMAGE A2",
+   "release-year": 2004,
+   "sensor-info": {
+    "horizontal": 3264,
+    "vertical": 2448,
+    "width": 8.8,
+    "height": 6.6,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "konica-minolta-maxxum-7d",
    "make": "Konica Minolta",
    "model": "Maxxum 7D",
    "release-year": 2004,
@@ -529,55 +289,7 @@
    "debug_isos": []
   },
   {
-   "folder": "nc2000e",
-   "make": "Kodak",
-   "model": "NC2000e",
-   "release-year": 1996,
-   "sensor-info": {
-    "horizontal": 1268,
-    "vertical": 1012,
-    "width": 20.5,
-    "height": 16.4,
-    "technology": "CCD"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "nex5",
-   "make": "Sony",
-   "model": "NEX-5C",
-   "release-year": 2010,
-   "sensor-info": {
-    "horizontal": 4592,
-    "vertical": 3056,
-    "width": 23.4,
-    "height": 15.6,
-    "technology": "FSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "powershot-g7x-2",
-   "make": "Canon",
-   "model": "PowerShot G7 X Mark II",
-   "release-year": 2016,
-   "sensor-info": {
-    "horizontal": 5472,
-    "vertical": 3648,
-    "width": 13.2,
-    "height": 8.8,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
-   "folder": "rd175",
+   "folder": "minolta-rd-175",
    "make": "Minolta",
    "model": "RD-175",
    "release-year": 1995,
@@ -593,7 +305,167 @@
    "debug_isos": []
   },
   {
-   "folder": "sd14",
+   "folder": "nikon-1-j1",
+   "make": "Nikon",
+   "model": "1 J1",
+   "release-year": 2011,
+   "sensor-info": {
+    "horizontal": 3872,
+    "vertical": 2592,
+    "width": 13.2,
+    "height": 8.8,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nikon-d1",
+   "make": "Nikon",
+   "model": "D1",
+   "release-year": 1999,
+   "sensor-info": {
+    "horizontal": 2000,
+    "vertical": 1312,
+    "width": 23.7,
+    "height": 15.6,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nikon-d200",
+   "make": "Nikon",
+   "model": "D200",
+   "release-year": 2005,
+   "sensor-info": {
+    "horizontal": 3872,
+    "vertical": 2592,
+    "width": 23.6,
+    "height": 15.8,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nikon-d70",
+   "make": "Nikon",
+   "model": "D70",
+   "release-year": 2004,
+   "sensor-info": {
+    "horizontal": 3008,
+    "vertical": 2000,
+    "width": 23.7,
+    "height": 15.6,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nikon-d810",
+   "make": "Nikon",
+   "model": "D810",
+   "release-year": 2014,
+   "sensor-info": {
+    "horizontal": 7360,
+    "vertical": 4912,
+    "width": 35.9,
+    "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "nikon-d850",
+   "make": "Nikon",
+   "model": "D850",
+   "release-year": 2017,
+   "sensor-info": {
+    "horizontal": 8256,
+    "vertical": 5504,
+    "width": 35.9,
+    "height": 23.9,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "pentax-ist-d",
+   "make": "Pentax",
+   "model": "*ist D",
+   "release-year": 2003,
+   "sensor-info": {
+    "horizontal": 3008,
+    "vertical": 2008,
+    "width": 23.5,
+    "height": 15.7,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "pentax-k-x",
+   "make": "Pentax",
+   "model": "K-x",
+   "release-year": 2009,
+   "sensor-info": {
+    "horizontal": 4288,
+    "vertical": 2848,
+    "width": 23.6,
+    "height": 15.8,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sigma-dp1s",
+   "make": "Sigma",
+   "model": "DP1s",
+   "release-year": 2009,
+   "sensor-info": {
+    "horizontal": 2640,
+    "vertical": 1760,
+    "width": 20.7,
+    "height": 13.8,
+    "technology": "Foveon"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sigma-dp2-merrill",
+   "make": "Sigma",
+   "model": "DP2 Merrill",
+   "release-year": 2012,
+   "sensor-info": {
+    "horizontal": 4704,
+    "vertical": 3136,
+    "width": 23.5,
+    "height": 15.7,
+    "technology": "Foveon"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sigma-sd14",
    "make": "Sigma",
    "model": "SD14",
    "release-year": 2006,
@@ -609,7 +481,7 @@
    "debug_isos": []
   },
   {
-   "folder": "sd9",
+   "folder": "sigma-sd9",
    "make": "Sigma",
    "model": "SD9",
    "release-year": 2002,
@@ -625,15 +497,143 @@
    "debug_isos": []
   },
   {
-   "folder": "slrn",
-   "make": "Kodak",
-   "model": "DCS Pro SLR/n",
-   "release-year": 2004,
+   "folder": "sony-dslr-a100",
+   "make": "Sony",
+   "model": "DSLR-A100",
+   "release-year": 2006,
    "sensor-info": {
-    "horizontal": 4500,
-    "vertical": 3000,
-    "width": 36,
+    "horizontal": 3872,
+    "vertical": 2592,
+    "width": 23.6,
+    "height": 15.8,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-dslr-a350",
+   "make": "Sony",
+   "model": "DSLR-A350",
+   "release-year": 2008,
+   "sensor-info": {
+    "horizontal": 4592,
+    "vertical": 3056,
+    "width": 23.5,
+    "height": 15.7,
+    "technology": "CCD"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-dslr-a900",
+   "make": "Sony",
+   "model": "DSLR-A900",
+   "release-year": 2008,
+   "sensor-info": {
+    "horizontal": 6048,
+    "vertical": 4032,
+    "width": 35.9,
     "height": 24,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilca-99m2",
+   "make": "Sony",
+   "model": "ILCA-99M2",
+   "release-year": 2016,
+   "sensor-info": {
+    "horizontal": 7952,
+    "vertical": 5304,
+    "width": 35.9,
+    "height": 24,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilce-6400",
+   "make": "Sony",
+   "model": "ILCE-6400",
+   "release-year": 2019,
+   "sensor-info": {
+    "horizontal": 6000,
+    "vertical": 4000,
+    "width": 23.5,
+    "height": 15.6,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilce-7rm5-12bit",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
+   "release-year": 2022,
+   "sensor-info": {
+    "horizontal": 9504,
+    "vertical": 6336,
+    "width": 35.7,
+    "height": 23.8,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilce-7rm5-14bit",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
+   "release-year": 2022,
+   "sensor-info": {
+    "horizontal": 9504,
+    "vertical": 6336,
+    "width": 35.7,
+    "height": 23.8,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilce-7rm5-uncompressed",
+   "make": "Sony",
+   "model": "ILCE-7RM5",
+   "release-year": 2022,
+   "sensor-info": {
+    "horizontal": 9504,
+    "vertical": 6336,
+    "width": 35.7,
+    "height": 23.8,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-nex-5c",
+   "make": "Sony",
+   "model": "NEX-5C",
+   "release-year": 2010,
+   "sensor-info": {
+    "horizontal": 4592,
+    "vertical": 3056,
+    "width": 23.4,
+    "height": 15.6,
     "technology": "FSI CMOS"
    },
    "has_patches": true,
