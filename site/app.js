@@ -108,17 +108,44 @@ function swatchLine(color, dash, marker = true) {
     ${dash ? 'stroke-dasharray="5 3"' : ""}/>${marker ? `<circle cx="15" cy="6" r="3.5" fill="${color}" stroke="#fcfcfb" stroke-width="1.5"/>` : ""}</svg>`;
 }
 
-/* DR-chart point markers: filled circle = clean raw noise, cross = noise reduction detected */
+/* ISOs that are only a tag: the camera records the raw data at another ISO's amplification and
+   leaves the rest to the raw converter. Sets r.iso_tag on every row (sorted by ISO).
+   Amplification is 1/gain: it normally rises with every ISO step, and stalls or falls where a tag
+   begins or ends. The stalls split the ISOs into runs; the longest is the amplified range (the
+   lowest of equally long ones, so a camera with one fixed gain keeps its lowest ISO) and
+   everything outside it is a tag. */
+const ISO_STALL = 0.12;        // EV: a smaller rise is a stall (measured: 0.16 or more where amplified, 0.09 or less for a tag)
+const SMOOTHER_BIN4 = 0.05;    // rise of the 4x4 binning ratio: smoother noise, so the gain of this ISO reads too high
+function markIsoTags(rows) {
+  const amp = rows.map((r) => (r.gain_e_per_dn > 0 ? -Math.log2(r.gain_e_per_dn) : NaN));
+  const stall = rows.map((r, i) => i > 0 && amp[i] - amp[i - 1] < ISO_STALL);
+  // where noise reduction sets in, the gain can't tell: only a stall if the next step is one too
+  rows.forEach((r, i) => {
+    if (stall[i] && r.noise_bin4_ratio - rows[i - 1].noise_bin4_ratio >= SMOOTHER_BIN4)
+      stall[i] = i + 1 < rows.length ? stall[i + 1] : stall[i - 1];
+  });
+  const runs = [];
+  rows.forEach((r, i) => { if (!i || stall[i]) runs.push([]); runs[runs.length - 1].push(r); });
+  const amplified = runs.reduce((a, b) => (b.length > a.length ? b : a), []);
+  rows.forEach((r) => { r.iso_tag = !amplified.includes(r); });
+}
+
+/* DR-chart point markers: filled circle = clean raw noise, filled square = the ISO is only a tag,
+   cross = noise reduction detected (on the square if both) */
 const isNR = (r) => r.noise_reduction === 1;
+const isTag = (r) => r.iso_tag;
 const NR_INK = "#5f6368";
-function nrLegend(rows) {
+function markerLegend(rows) {
   const dot = `<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="${NR_INK}"/></svg>`;
   const cross = `<svg width="12" height="12"><path d="M2.2 2.2L9.8 9.8M2.2 9.8L9.8 2.2" stroke="${NR_INK}" stroke-width="2.2" stroke-linecap="round"/></svg>`;
-  const any = rows.some(isNR);
-  return `<span class="item">${dot} no noise reduction detected</span>
-    <span class="item${any ? "" : " muted"}">${cross} noise reduction detected in the raw data (noise spatially smoothed, so DR reads high)</span>`;
+  const square = `<svg width="12" height="12"><rect x="2" y="2" width="8" height="8" fill="${NR_INK}"/></svg>`;
+  const item = (svg, text, on = true) => `<span class="item${on ? "" : " muted"}">${svg} ${text}</span>`;
+  return item(dot, "no noise reduction detected")
+    + item(cross, "noise reduction detected", rows.some(isNR))
+    + item(square, "ISO is only a tag (raw data not amplified to match)", rows.some(isTag));
 }
-const nrTip = (r) => (isNR(r) ? `<br><span class="warn-badge">× noise reduction detected</span>` : "");
+const markerTip = (r) => (isNR(r) ? `<br><span class="warn-badge">× noise reduction detected</span>` : "")
+  + (isTag(r) ? `<br>■ ISO is only a tag` : "");
 
 /* ================================================================ CAMERA VIEW */
 const plots = {};
@@ -261,8 +288,8 @@ function renderCamera(keepView) {
 
   // DR vs ISO
   const edr = rows.map((r) => r.engineering_dr_ev), pdr = rows.map((r) => r.photographic_dr_ev);
-  const drTip = (i) => `<b>ISO ${isos[i]}</b><br><span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${nrTip(rows[i])}`;
-  const nr = rows.map(isNR);
+  const drTip = (i) => `<b>ISO ${isos[i]}</b><br><span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${markerTip(rows[i])}`;
+  const nr = rows.map(isNR), tags = rows.map(isTag);
   const lo = Math.min(...pdr.filter(isFinite)), hi = Math.max(...edr.filter(isFinite));
   plots.dr.setOpts({
     xTicks: isos, xTickFmt: (v) => (labeled.has(v) ? String(v) : ""),
@@ -278,14 +305,14 @@ function renderCamera(keepView) {
   });
   plots.dr.setData({
     layers: [
-      { type: "line", x: isos, y: edr, color: SERIES_1, pointMarkers: true, markerSize: ms, crosses: nr, hover: drTip },
-      { type: "line", x: isos, y: pdr, color: SERIES_2, pointMarkers: true, markerSize: ms, crosses: nr, hover: drTip },
+      { type: "line", x: isos, y: edr, color: SERIES_1, pointMarkers: true, markerSize: ms, crosses: nr, squares: tags, hover: drTip },
+      { type: "line", x: isos, y: pdr, color: SERIES_2, pointMarkers: true, markerSize: ms, crosses: nr, squares: tags, hover: drTip },
     ],
     labels,
   }, keepView);
   $("#dr-legend").innerHTML = `<span class="item">${swatchLine(SERIES_1)} Engineering DR</span>
     <span class="item">${swatchLine(SERIES_2)} Photographic DR</span>
-    <span class="break"></span>${nrLegend(rows)}`;
+    <span class="break"></span>${markerLegend(rows)}`;
 
   renderCamTable(cam, colorOf);
 }
@@ -698,14 +725,14 @@ function renderCompare(keepView) {
     const col = cmpColor(cam.id), rows = cam.summary, isos = rows.map((r) => r.iso);
     const edr = rows.map((r) => r.engineering_dr_ev), pdr = rows.map((r) => r.photographic_dr_ev);
     const tip = (i) => `<b>${esc(camLabel(cam))}</b> · ISO ${isos[i]}<br>
-      <span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${nrTip(rows[i])}`;
-    const nr = rows.map(isNR);
+      <span class="k">engineering DR</span> ${fx(edr[i])} EV<br><span class="k">photographic DR</span> ${fx(pdr[i])} EV${markerTip(rows[i])}`;
+    const nr = rows.map(isNR), tags = rows.map(isTag);
     if (state.cmpMetric !== "pdr") {
-      layers.push({ type: "line", x: isos, y: edr, color: col, pointMarkers: true, markerSize: 6, crosses: nr, hover: tip });
+      layers.push({ type: "line", x: isos, y: edr, color: col, pointMarkers: true, markerSize: 6, crosses: nr, squares: tags, hover: tip });
       edr.forEach((v) => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     }
     if (state.cmpMetric !== "edr") {
-      layers.push({ type: "line", x: isos, y: pdr, color: col, dash: [7, 4], pointMarkers: true, markerSize: 6, crosses: nr, hover: tip });
+      layers.push({ type: "line", x: isos, y: pdr, color: col, dash: [7, 4], pointMarkers: true, markerSize: 6, crosses: nr, squares: tags, hover: tip });
       pdr.forEach((v) => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     }
   }
@@ -715,7 +742,7 @@ function renderCompare(keepView) {
     state.cmpMetric === "both" ? swatchLine(cmpColor(cam.id), true) : ""} ${esc(camLabel(cam))}</span>`).join("")
     + (!sel.length ? ""
       : (state.cmpMetric === "both" ? `<span class="item muted">— solid EDR, dashed PDR</span>` : "")
-        + `<span class="break"></span>${nrLegend(sel.flatMap((c) => c.summary))}`);
+        + `<span class="break"></span>${markerLegend(sel.flatMap((c) => c.summary))}`);
 
   // read noise and full well vs ISO
   const metricLayers = (key, unit, digits) => sel.map((cam) => {
@@ -850,6 +877,7 @@ async function main() {
   CAMS.sort(byMakeModel);
   MAKES = groupByMake(CAMS);
   markDuplicates(CAMS);
+  CAMS.forEach((c) => markIsoTags(c.summary));
   byId = Object.fromEntries(CAMS.map((c) => [c.id, c]));
   $("#loading").hidden = true;
   if (!CAMS.length) { $("#nodata").hidden = false; return; }

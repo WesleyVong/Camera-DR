@@ -100,6 +100,22 @@ function drawCross(g, x, y, ms, color) {
   g.lineCap = "butt";
 }
 
+/* "■" point marker of width ~ms, with the same halo; cross: an "×" cut out of a larger one */
+function drawSquare(g, x, y, ms, color, cross) {
+  const r = ms / 2 + (cross ? 2 : 0.5);
+  for (const [h, c] of [[r + 1.5, STYLE.surface], [r, color]]) {
+    g.fillStyle = c;
+    g.fillRect(x - h, y - h, 2 * h, 2 * h);
+  }
+  if (!cross) return;
+  const k = r - 1.5;
+  g.lineWidth = 1.8; g.strokeStyle = STYLE.surface;
+  g.beginPath();
+  g.moveTo(x - k, y - k); g.lineTo(x + k, y + k);
+  g.moveTo(x - k, y + k); g.lineTo(x + k, y - k);
+  g.stroke();
+}
+
 class Plot {
   /* opts: xLog, yLog, xLabel, yLabel, xTicks (fixed data values), xTickFmt, height,
      home: {x:[a,b], y:[a,b]} in data units (any entry may be null -> auto) */
@@ -133,7 +149,8 @@ class Plot {
   ix(v) { return this.o.xLog ? 10 ** v : v; }
   iy(v) { return this.o.yLog ? 10 ** v : v; }
 
-  /* line layers may set crosses:[bool] to draw "×" instead of "●" at those points (pointMarkers)
+  /* line layers may set crosses:[bool] and squares:[bool] to draw "×" or "■" instead of "●" at
+     those points (pointMarkers), and an "×" in a "■" where both are set
      layers: [{type:'points'|'line', x:[], y:[], color, size, alpha, marker | markers:[] ('o' 's' '^' 'd'),
                width, dash, hover:(i)=>html, pointMarkers:bool}]
      hlines: [{y, dash, label}], labels: [{x, y, text, dy}] */
@@ -319,6 +336,7 @@ class Plot {
       for (let i = 0; i < L.x.length; i++) {
         const x = this.sx(this.tx(L.x[i])), y = this.sy(this.ty(L.y[i]));
         if (!isFinite(x) || !isFinite(y)) continue;
+        if (L.squares && L.squares[i]) { drawSquare(g, x, y, ms, L.color, L.crosses && L.crosses[i]); continue; }
         if (L.crosses && L.crosses[i]) { drawCross(g, x, y, ms, L.color); continue; }
         g.beginPath(); g.arc(x, y, ms / 2 + 1.5, 0, 7); g.fillStyle = STYLE.surface; g.fill();
         g.beginPath(); g.arc(x, y, ms / 2, 0, 7); g.fillStyle = L.color; g.fill();
