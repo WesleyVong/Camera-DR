@@ -433,6 +433,22 @@
    "debug_isos": []
   },
   {
+   "folder": "samsung-nx10",
+   "make": "Samsung",
+   "model": "NX10",
+   "release-year": 2010,
+   "sensor-info": {
+    "horizontal": 4592,
+    "vertical": 4056,
+    "width": 23.4,
+    "height": 15.6,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "sigma-dp1s",
    "make": "Sigma",
    "model": "DP1s",
