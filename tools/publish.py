@@ -2,6 +2,7 @@
 
     .venv\\Scripts\\python tools\\publish.py                 # samples\\ -> site\\data\\ (CSVs only)
     .venv\\Scripts\\python tools\\publish.py --png --debug   # also the static report and overlays
+    .venv\\Scripts\\python tools\\publish.py --remove        # also drop cameras gone from samples\\
 
 Per camera folder that has a dr_summary.csv, copies dr_summary.csv and dr_patches.csv, which is
 all the page needs (about 1.4 MB per camera). Two optional extras are left out by default to keep
@@ -9,12 +10,18 @@ the site and the git history small:
     --png     dr_results.png (~0.8 MB per camera; the page redraws everything in it)
     --debug   debug\\iso_<ISO>_patches.jpg (~7 MB per camera; chart-detection overlays)
 Both are per sample (samples\\<camera>\\sample-N\\), so they are only available for a camera with a
-single sample. Files published earlier that are no longer selected are removed.
+single sample. For a camera that is in samples\\, files published earlier that are no longer
+selected are removed.
+
+Cameras published earlier whose folder is no longer in samples\\ are kept, both their files and
+their cameras.json entry, so samples\\ only needs to hold the cameras being added or updated.
+Pass --remove to delete them instead.
+
 RAW files are never touched. Writes site\\data\\cameras.json, the list of camera folders the page
 reads (a static host can't list directories), with the make, model, release year and sensor specs
 from each folder's camera.json where it has them (only those fields, never the owner; camera.json
 itself is not published). Unchanged files are left alone, so a commit only contains what really
-changed; cameras or files that no longer exist in samples\\ are removed.
+changed.
 
 Standard library only.
 """
@@ -118,16 +125,51 @@ def scan(samples: Path, debug: bool = True, png: bool = True) -> list[tuple[Path
             if d.is_dir() and (d / "dr_summary.csv").is_file()]
 
 
-def cameras_json(cams) -> str:
-    return json.dumps({"cameras": [camera_entry(d, files) for d, files in cams]},
+def cameras_json(entries: dict[str, dict]) -> str:
+    """cameras.json text for entries by folder name, in folder order."""
+    return json.dumps({"cameras": [entries[name] for name in sorted(entries, key=Path)]},
                       indent=1, ensure_ascii=False) + "\n"
 
 
-def publish(samples: Path, out: Path, debug: bool, png: bool) -> int:
+def published_entries(index: Path) -> dict[str, dict]:
+    """Folder name -> entry of an existing cameras.json; empty if there is none yet. Raises
+    ValueError if it is unreadable."""
+    if not index.is_file():
+        return {}
+    try:
+        return {e["folder"]: e for e in json.loads(index.read_text(encoding="utf-8-sig"))["cameras"]}
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"unexpected structure ({e!r})") from e
+
+
+def published_dirs(out: Path) -> list[Path]:
+    """Published camera folders (only folders this script made)."""
+    if not out.is_dir():
+        return []
+    return [d for d in sorted(out.iterdir()) if d.is_dir() and (d / "dr_summary.csv").is_file()]
+
+
+def kept_entry(cam_dir: Path, old_entries: dict[str, dict]) -> dict:
+    """Entry of a published camera that isn't in samples\\: its existing one, else one built from
+    its published files."""
+    return old_entries.get(cam_dir.name) or camera_entry(cam_dir, camera_files(cam_dir))
+
+
+def publish(samples: Path, out: Path, debug: bool, png: bool, remove: bool = False) -> int:
     cams = scan(samples, debug, png)
     if not cams:
         print(f"No camera folders with a dr_summary.csv under {samples}", file=sys.stderr)
         return 1
+    index = out / "cameras.json"
+    old_entries = {}
+    if not remove:
+        # the only copy of the make/model/sensor info of cameras that left samples\, so don't
+        # overwrite it if it can't be read
+        try:
+            old_entries = published_entries(index)
+        except ValueError as e:
+            print(f"error: {index}: {e}; fix or restore it first", file=sys.stderr)
+            return 1
     out.mkdir(parents=True, exist_ok=True)
     copied = removed = 0
     total = 0
@@ -154,21 +196,28 @@ def publish(samples: Path, out: Path, debug: bool, png: bool) -> int:
         copied += n_new
         print(f"  {cam_dir.name:<20} {len(files):>3} files" + (f"  ({n_new} updated)" if n_new else ""))
 
-    # camera folders that no longer exist in samples\ (only folders this script made)
-    keep = {d.name for d, _ in cams}
-    for d in sorted(out.iterdir()):
-        if d.is_dir() and d.name not in keep and (d / "dr_summary.csv").exists():
+    # published cameras that are no longer in samples\
+    entries = {d.name: camera_entry(d, files) for d, files in cams}
+    kept = 0
+    for d in published_dirs(out):
+        if d.name in entries:
+            continue
+        if remove:
             shutil.rmtree(d)
             print(f"  {d.name:<20} removed (not in {samples.name})")
             removed += 1
+        else:
+            entries[d.name] = kept_entry(d, old_entries)
+            kept += 1
 
-    index = out / "cameras.json"
-    text = cameras_json(cams)
+    text = cameras_json(entries)
     if not index.exists() or index.read_bytes() != text.encode():
         index.write_bytes(text.encode())          # LF line ends on every OS
         copied += 1
     print(f"{len(cams)} camera(s), {total / 1e6:.1f} MB -> {out}  "
           f"({copied} file(s) written, {removed} removed)")
+    if kept:
+        print(f"{kept} published camera(s) not in {samples.name} kept (--remove deletes them)")
     return 0
 
 
@@ -178,8 +227,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=SITE_DATA, help="destination (default: site\\data\\)")
     ap.add_argument("--png", action="store_true", help="also publish dr_results.png")
     ap.add_argument("--debug", action="store_true", help="also publish the debug overlay JPEGs")
+    ap.add_argument("--remove", action="store_true",
+                    help="delete published cameras whose folder is no longer in samples\\")
     a = ap.parse_args()
-    return publish(a.samples.resolve(), a.out.resolve(), debug=a.debug, png=a.png)
+    return publish(a.samples.resolve(), a.out.resolve(), debug=a.debug, png=a.png, remove=a.remove)
 
 
 if __name__ == "__main__":
