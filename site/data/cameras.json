@@ -577,6 +577,38 @@
    "debug_isos": []
   },
   {
+   "folder": "sony-ilce-1m2",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "release-year": 2024,
+   "sensor-info": {
+    "horizontal": 8640,
+    "vertical": 5760,
+    "width": 35.9,
+    "height": 24,
+    "technology": "BSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
+   "folder": "sony-ilce-6000",
+   "make": "Sony",
+   "model": "ILCE-6000",
+   "release-year": 2014,
+   "sensor-info": {
+    "horizontal": 6000,
+    "vertical": 4000,
+    "width": 23.5,
+    "height": 15.6,
+    "technology": "FSI CMOS"
+   },
+   "has_patches": true,
+   "has_png": false,
+   "debug_isos": []
+  },
+  {
    "folder": "sony-ilce-6400",
    "make": "Sony",
    "model": "ILCE-6400",
