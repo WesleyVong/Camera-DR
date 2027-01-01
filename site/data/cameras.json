@@ -516,6 +516,14 @@
    "folder": "sony-dsc-rx10m5",
    "make": "Sony",
    "model": "DSC-RX10M5",
+   "release-year": 2026,
+   "sensor-info": {
+    "horizontal": 5472,
+    "vertical": 3648,
+    "width": 13.2,
+    "height": 8.8,
+    "technology": "BSI CMOS"
+   },
    "has_patches": true,
    "has_png": false,
    "debug_isos": []
