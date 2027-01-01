@@ -633,22 +633,6 @@
    "debug_isos": []
   },
   {
-   "folder": "sony-ilce-6700",
-   "make": "Sony",
-   "model": "ILCE-6700",
-   "release-year": 2023,
-   "sensor-info": {
-    "horizontal": 6192,
-    "vertical": 4128,
-    "width": 23.3,
-    "height": 15.5,
-    "technology": "BSI CMOS"
-   },
-   "has_patches": true,
-   "has_png": false,
-   "debug_isos": []
-  },
-  {
    "folder": "sony-ilce-7rm5-12bit",
    "make": "Sony",
    "model": "ILCE-7RM5",
